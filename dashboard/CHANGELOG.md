@@ -10,6 +10,7 @@ when reporting issues, include it.
 
 ## Unreleased
 
+- Prefill per-endpoint default prompts in New Run, served from the benchmark script (single source of truth, `GET /api/defaults`); each endpoint remembers its own prompt, and transcription keeps its optional-hint placeholder, never defaulted.
 
 ## 0.1.16 — 2026-11-23
 

@@ -125,6 +125,11 @@ dashboard/.venv/bin/uvicorn app:app --app-dir dashboard/backend --port 8765
 
 Then open <http://localhost:8765>.
 
+Each endpoint has a default request prompt, prefilled in the run form and
+served from the benchmark script (`GET /api/defaults`), so the form always
+shows what the CLI sends with `--prompt` omitted. Transcription prompts are
+optional recognition hints and are never defaulted.
+
 ### Endpoint behavior
 
 - `/v1/chat/completions` and `/v1/audio/speech` report streaming latency

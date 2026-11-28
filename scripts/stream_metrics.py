@@ -62,6 +62,19 @@ PROFILE_SCORERS = load_profile_scorers()
 
 ENDPOINTS = ("/v1/chat/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions")
 
+# Default request prompt per endpoint, applied when --prompt is omitted.
+# This map is the single source of truth: the dashboard serves it to the
+# run form (GET /api/defaults) so the prefilled value always matches what
+# the CLI would send. /v1/audio/transcriptions is deliberately absent —
+# its prompt is an optional recognition hint and is never defaulted.
+PROMPT_DEFAULTS = {
+    "/v1/chat/completions": "Say hello and introduce yourself in one sentence.",
+    "/v1/audio/speech": "Say hello and introduce yourself in one sentence.",
+    "/v1/embeddings": "Say hello and introduce yourself in one sentence.",
+    "/v1/images/generations": "A small red sailboat on calm water at dusk.",
+    "/v1/images/edits": "Make the lighting slightly warmer.",
+}
+
 # Image endpoints share the response shape (b64_json/url data) and the
 # tiered content-verification policy.
 IMAGE_ENDPOINTS = ("/v1/images/generations", "/v1/images/edits")
@@ -1526,7 +1539,7 @@ def main():
         help="OpenAI-compatible API endpoint (default: /v1/chat/completions).",
     )
     parser.add_argument("--model", default="qwen3-omni")
-    parser.add_argument("--prompt", help="Request prompt. For /v1/audio/transcriptions this is an optional recognition hint, sent only when provided; other endpoints default to a short greeting.")
+    parser.add_argument("--prompt", help="Request prompt; a sensible default per endpoint is applied when omitted. For /v1/audio/transcriptions the prompt is an optional recognition hint and is never defaulted.")
     parser.add_argument("--prompts-file", type=Path, help="One prompt per nonempty line; cycles through them.")
     parser.add_argument("--modalities", default="text,audio", help="Chat-completions output: text, audio, or text,audio.")
     parser.add_argument("--voice", help="Optional audio voice passed to the API.")
@@ -1605,10 +1618,11 @@ def main():
     args.transcribe_audio = (
         load_transcribe_audio(args.audio) if args.endpoint == "/v1/audio/transcriptions" else None
     )
-    # The prompt default applies to every endpoint except transcription,
-    # where it would silently act as a recognition hint.
-    if args.prompt is None and args.endpoint != "/v1/audio/transcriptions":
-        args.prompt = "Say hello and introduce yourself in one sentence."
+    # The endpoint's default prompt applies when none was given, except for
+    # transcription, where a prompt is an optional recognition hint that is
+    # never defaulted.
+    if args.prompt is None:
+        args.prompt = PROMPT_DEFAULTS.get(args.endpoint)
     if args.endpoint == "/v1/embeddings":
         modalities = ["embedding"]
     elif args.endpoint in IMAGE_ENDPOINTS:

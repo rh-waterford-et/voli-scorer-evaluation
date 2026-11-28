@@ -102,8 +102,19 @@ export default function NewRun() {
   const [promptMode, setPromptMode] = useState<'single' | 'multi'>(
     draft.promptMode === 'multi' ? 'multi' : 'single',
   )
-  const [prompt, setPrompt] = useState(draft.prompt ?? '')
-  const [promptsText, setPromptsText] = useState(draft.promptsText ?? '')
+  // Each endpoint owns its prompt slot (single and multi): a custom prompt
+  // on one endpoint never leaks into another, and defaults prefill per
+  // endpoint on first visit. The derived bindings below keep the rest of
+  // the component reading `prompt` / `promptsText` for the current endpoint.
+  const [prompts, setPrompts] = useState<Record<string, string>>(draft.prompts ?? {})
+  const [promptsMulti, setPromptsMulti] = useState<Record<string, string>>(draft.promptsMulti ?? {})
+  const [promptDefaults, setPromptDefaults] = useState<Record<string, string>>({})
+  const prompt = prompts[endpoint] ?? ''
+  const promptsText = promptsMulti[endpoint] ?? ''
+  const setPrompt = (value: string) =>
+    setPrompts((previous) => ({ ...previous, [endpoint]: value }))
+  const setPromptsText = (value: string) =>
+    setPromptsMulti((previous) => ({ ...previous, [endpoint]: value }))
 
   const [modalities, setModalities] = useState(draft.modalities ?? 'text,audio')
   const [tokenizer, setTokenizer] = useState(draft.tokenizer ?? '')
@@ -154,6 +165,29 @@ export default function NewRun() {
       .catch(() => setSeriesOptions([]))
   }, [])
 
+  // Per-endpoint default prompts, served from the benchmark script (single
+  // source of truth): the prefilled field always matches what the CLI would
+  // send with --prompt omitted.
+  useEffect(() => {
+    api
+      .defaults()
+      .then((result) => setPromptDefaults(result.prompt_defaults))
+      .catch(() => setPromptDefaults({}))
+  }, [])
+
+  // Prefill the endpoint's default prompt the first time that endpoint is
+  // visited (after the defaults map loads). Each endpoint keeps its own
+  // value afterwards — default or custom — and transcription stays empty
+  // (optional hint, never defaulted).
+  useEffect(() => {
+    if (!Object.keys(promptDefaults).length) return
+    setPrompts((previous) =>
+      previous[endpoint] === undefined
+        ? { ...previous, [endpoint]: promptDefaults[endpoint] ?? '' }
+        : previous,
+    )
+  }, [endpoint, promptDefaults])
+
   // Deep link from the Builder: /new?profile=<name> preselects that profile.
   useEffect(() => {
     const preset = searchParams.get('profile')
@@ -202,8 +236,8 @@ export default function NewRun() {
       selectedProfiles: Array.from(selectedProfiles),
       loads,
       promptMode,
-      prompt,
-      promptsText,
+      prompts,
+      promptsMulti,
       modalities,
       tokenizer,
       voice,
@@ -221,7 +255,7 @@ export default function NewRun() {
     })
   }, [
     endpoint, model, url, namespace, eppDeployment, eppContainer, series,
-    selectedProfiles, loads, promptMode, prompt, promptsText, modalities,
+    selectedProfiles, loads, promptMode, prompts, promptsMulti, modalities,
     tokenizer, voice, audioFormat, imageSize, language, transcriptionStream,
     sessionLength, sessionHeader, eppScores, noBackendLookup, gatewayWait,
     eppWait, timeoutSeconds,
@@ -718,11 +752,16 @@ export default function NewRun() {
               {endpoint === '/v1/audio/transcriptions' ? (
                 <HelpHint text="Optional recognition hint for transcription. Sent only when filled; left empty, no hint is sent. For other endpoints this is the request input." />
               ) : (
-                <HelpHint text="Sent as the input of every request." />
+                <HelpHint text="Sent as the input of every request. Each endpoint remembers its own prompt: prefilled with this endpoint's default (the same one the CLI sends when --prompt is omitted), and a custom prompt never carries over to other endpoints. Cleared, the default applies again." />
               )}
             </label>
             <input type="text" style={{ width: '100%' }} value={prompt} onChange={(e) => setPrompt(e.target.value)}
-              placeholder={endpoint === '/v1/audio/transcriptions' ? 'optional recognition hint' : 'Say hello and introduce yourself in one sentence.'} />
+              placeholder={
+                promptDefaults[endpoint] ??
+                (endpoint === '/v1/audio/transcriptions'
+                  ? 'optional recognition hint'
+                  : 'Say hello and introduce yourself in one sentence.')
+              } />
           </div>
         ) : (
           <div style={{ marginTop: 12 }}>
@@ -731,7 +770,7 @@ export default function NewRun() {
               <HelpHint text="One prompt per nonempty line; requests cycle through them in order. Mixing short and long inputs helps exercise load-based scorers." />
             </label>
             <textarea rows={6} value={promptsText} onChange={(e) => setPromptsText(e.target.value)}
-              placeholder={'Hello. Your report is ready.\nGood morning, welcome to the briefing.'} />
+              placeholder={'e.g.\nHello. Your report is ready.\nGood morning, welcome to the briefing.\n(empty uses the single prompt above)'} />
           </div>
         )}
       </div>

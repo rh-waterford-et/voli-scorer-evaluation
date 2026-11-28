@@ -50,6 +50,7 @@ async function postJSON<T>(url: string, body: unknown): Promise<T> {
 
 export const api = {
   runs: () => getJSON<RunMeta[]>('/api/runs'),
+  defaults: () => getJSON<{ prompt_defaults: Record<string, string> }>('/api/defaults'),
   seriesList: () => getJSON<{ series: string[] }>('/api/series'),
   setSeries: (id: string, series: string | null) =>
     postJSON<{ id: string; series: string | null }>(

@@ -353,6 +353,18 @@ async def create_run(request: Request):
     return {"id": run.run_id}
 
 
+@app.get("/api/defaults")
+def defaults():
+    """Workload defaults shared with the frontend.
+
+    Single source of truth: the values the benchmark script itself applies,
+    served so the run form can prefill exactly what the CLI would send.
+    """
+    from stream_metrics import PROMPT_DEFAULTS
+
+    return {"prompt_defaults": PROMPT_DEFAULTS}
+
+
 @app.get("/api/series")
 def series_list():
     """Distinct series labels used by stored runs (for autocomplete)."""
