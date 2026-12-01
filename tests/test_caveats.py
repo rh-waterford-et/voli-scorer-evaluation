@@ -67,12 +67,51 @@ class CaveatTests(unittest.TestCase):
         self.assertEqual(len(result['reasons']), 1)
         self.assertEqual(len(result['details']), 2)
 
-    def test_data_covers_only_warning_status_with_concise_messages(self):
+    def test_data_covers_only_warning_and_diagnostic_status_with_concise_messages(self):
         for scorer in self.data['scorers'].values():
             for item in scorer['caveats']:
-                self.assertEqual(item['status'], 'warning')
+                self.assertIn(item['status'], ('warning', 'diagnostic'))
                 self.assertLess(len(item['reason']), 160)
                 self.assertTrue(item['details'])
+
+    def test_rerank_token_load_is_diagnostic(self):
+        result = caveats.evaluate_types(['token-load-scorer'], '/v1/rerank', self.data, None)
+        self.assertEqual(result['severity'], 'diagnostic')
+        self.assertTrue(result['reasons'])
+
+    def test_rerank_other_request_scorers_warn(self):
+        # Their specific claims are unsupported on the passthrough path, but
+        # they fall back, degrade to spreading, or have no effect — the
+        # diagnostic label stays scoped to the unsupported token-load claim.
+        for scorer in ('latency-scorer', 'prefix-cache-scorer',
+                       'context-length-aware', 'no-hit-lru-scorer',
+                       'mm-embeddings-cache-scorer'):
+            with self.subTest(scorer=scorer):
+                result = caveats.evaluate_types([scorer], '/v1/rerank', self.data, None)
+                self.assertEqual(result['severity'], 'warning')
+
+    def test_rerank_mixed_profile_labels_the_diagnostic_component(self):
+        for mixed in (['token-load-scorer', 'active-request-scorer'],
+                      ['token-load-scorer', 'queue-scorer'],
+                      ['token-load-scorer', 'no-hit-lru-scorer']):
+            with self.subTest(scorers=mixed):
+                result = caveats.evaluate_types(mixed, '/v1/rerank', self.data, None)
+                self.assertEqual(result['severity'], 'diagnostic')
+                self.assertTrue(any('token-load-scorer' in reason for reason in result['reasons']))
+
+    def test_round_robin_control_is_ok(self):
+        result = caveats.evaluate_types([], '/v1/rerank', self.data, None)
+        self.assertEqual(result['severity'], 'ok')
+
+    def test_diagnostic_does_not_leak_to_parsed_endpoints(self):
+        for endpoint in ('/v1/chat/completions', '/v1/completions', '/v1/audio/speech'):
+            with self.subTest(endpoint=endpoint):
+                result = caveats.evaluate_types(['token-load-scorer'], endpoint, self.data, None)
+                self.assertNotEqual(result['severity'], 'diagnostic')
+
+    def test_metric_based_scorers_stay_warnings_on_rerank(self):
+        result = caveats.evaluate_types(['kv-cache-utilization-scorer'], '/v1/rerank', self.data, None)
+        self.assertEqual(result['severity'], 'warning')
 
 
 if __name__ == '__main__':

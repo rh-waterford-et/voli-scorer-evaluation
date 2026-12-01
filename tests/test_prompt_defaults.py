@@ -68,6 +68,12 @@ class PromptDefaultTests(unittest.TestCase):
             metrics.PROMPT_DEFAULTS["/v1/completions"],
             "Say hello and introduce yourself in one sentence.",
         )
+        # The rerank prompt is the query; its documents default lives in
+        # RERANK_DOCUMENTS_DEFAULT and is served via /api/defaults.
+        self.assertEqual(
+            metrics.PROMPT_DEFAULTS["/v1/rerank"],
+            "What is the capital of France?",
+        )
 
     def test_cli_generations_default_prompt(self):
         png = make_png()
@@ -120,7 +126,11 @@ class PromptDefaultTests(unittest.TestCase):
             self.assertEqual(fields["prompt"], "Make the lighting slightly warmer.")
 
     def test_api_serves_the_script_map(self):
-        self.assertEqual(dashboard_app.defaults(), {"prompt_defaults": metrics.PROMPT_DEFAULTS})
+        import app as dashboard_app
+        self.assertEqual(dashboard_app.defaults(), {
+            "prompt_defaults": metrics.PROMPT_DEFAULTS,
+            "rerank_documents_default": list(metrics.RERANK_DOCUMENTS_DEFAULT),
+        })
 
 
 if __name__ == "__main__":

@@ -360,9 +360,12 @@ def defaults():
     Single source of truth: the values the benchmark script itself applies,
     served so the run form can prefill exactly what the CLI would send.
     """
-    from stream_metrics import PROMPT_DEFAULTS
+    from stream_metrics import PROMPT_DEFAULTS, RERANK_DOCUMENTS_DEFAULT
 
-    return {"prompt_defaults": PROMPT_DEFAULTS}
+    return {
+        "prompt_defaults": PROMPT_DEFAULTS,
+        "rerank_documents_default": list(RERANK_DOCUMENTS_DEFAULT),
+    }
 
 
 @app.get("/api/series")

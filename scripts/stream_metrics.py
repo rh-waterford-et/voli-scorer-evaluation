@@ -60,7 +60,7 @@ def load_profile_scorers():
 PROFILE_SCORERS = load_profile_scorers()
 
 
-ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions")
+ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/rerank")
 
 # Output token cap pinned on every /v1/completions request when --max-tokens
 # is omitted. Explicit and recorded, never a silent server default: the cap
@@ -79,7 +79,20 @@ PROMPT_DEFAULTS = {
     "/v1/embeddings": "Say hello and introduce yourself in one sentence.",
     "/v1/images/generations": "A small red sailboat on calm water at dusk.",
     "/v1/images/edits": "Make the lighting slightly warmer.",
+    # The rerank prompt is the query.
+    "/v1/rerank": "What is the capital of France?",
 }
+
+# Default rerank documents, applied when --documents-file is omitted and
+# served to the dashboard (GET /api/defaults). Three short texts keep smoke
+# tests cheap; use --documents-file with a larger fixed corpus for live
+# scorer comparisons so requests overlap long enough to observe load
+# differences.
+RERANK_DOCUMENTS_DEFAULT = (
+    "The capital of Brazil is Brasilia.",
+    "The capital of France is Paris.",
+    "Horses and cows are both animals.",
+)
 
 # Image endpoints share the response shape (b64_json/url data) and the
 # tiered content-verification policy.
@@ -341,6 +354,17 @@ def payload_for(args, prompt, modalities):
         if not args.no_usage:
             payload["stream_options"] = {"include_usage": True}
         return payload
+    if args.endpoint == "/v1/rerank":
+        # Minimal contract: {model, query, documents}. return_documents is
+        # deliberately omitted — older servers lack the field and echo the
+        # documents; replies with or without the document field are accepted.
+        # top_n is omitted too: the server ranks every document, and its
+        # default (len(documents)) only truncates the response, not the work.
+        return {
+            "model": args.model,
+            "query": prompt,
+            "documents": args.rerank_documents,
+        }
     if args.endpoint == "/v1/embeddings":
         return {"model": args.model, "input": prompt, "encoding_format": "float"}
     if args.endpoint == "/v1/images/generations":
@@ -518,7 +542,9 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
         result["transcript_chars"] = None
         result["transcript_empty"] = None  # True when a valid response had no text
         result["transcript_format"] = None  # json | text
-    json_endpoints = ("/v1/embeddings",) + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",)
+    if args.endpoint == "/v1/rerank":
+        result["rerank_results"] = None  # ranked results; one per submitted document
+    json_endpoints = ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",)
     body, body_content_type = request_body(args, prompt, modalities)
     headers = {
         "Content-Type": body_content_type,
@@ -654,6 +680,46 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                 result["transcript_empty"] = not transcript.strip()
                 text_parts.append(transcript)
                 visible_parts.append(transcript)
+                result["status"] = "ok"
+                return result
+            if args.endpoint == "/v1/rerank":
+                if "application/json" not in content_type.lower():
+                    snippet = response.read(1000).decode("utf-8", errors="replace")
+                    raise RuntimeError(f"expected JSON, got {content_type!r}: {snippet}")
+                try:
+                    document = json.loads(response.read())
+                except (ValueError, UnicodeDecodeError) as error:
+                    raise RuntimeError("invalid rerank JSON") from error
+                if not isinstance(document, dict):
+                    raise RuntimeError("invalid rerank response: expected an object")
+                if document.get("error"):
+                    raise RuntimeError(f"server error: {str(document['error'])[:500]}")
+                results = document.get("results")
+                expected = len(args.rerank_documents)
+                if not isinstance(results, list) or len(results) != expected:
+                    raise RuntimeError(
+                        f"invalid rerank response: expected one result per document ({expected})"
+                    )
+                # Shape-level verification that the response accounts for the
+                # requested work: unique in-range indices and finite scores.
+                # The document field is accepted with or without an echo, and
+                # ranking quality is deliberately not judged.
+                indices = []
+                for entry in results:
+                    if not isinstance(entry, dict):
+                        raise RuntimeError("invalid rerank result: expected an object")
+                    index = entry.get("index")
+                    score = entry.get("relevance_score")
+                    if type(index) is not int or not 0 <= index < expected:
+                        raise RuntimeError("invalid rerank result: expected in-range document indices")
+                    if type(score) not in (int, float) or not math.isfinite(score):
+                        raise RuntimeError("invalid rerank result: expected finite relevance scores")
+                    indices.append(index)
+                if len(set(indices)) != expected:
+                    raise RuntimeError("invalid rerank result: expected unique document indices")
+                result["rerank_results"] = len(results)
+                if isinstance(document.get("usage"), dict):
+                    result["usage"] = document["usage"]
                 result["status"] = "ok"
                 return result
             if args.endpoint == "/v1/embeddings":
@@ -958,6 +1024,10 @@ def print_debug_results(results, total):
         if "embedding_dimensions" in result:
             if result["embedding_dimensions"] is not None:
                 print(f"    Embedding dimensions: {result['embedding_dimensions']}")
+            print(f"    E2E {format_ms(result['e2e_ms'])} ms")
+        elif "rerank_results" in result:
+            if result["rerank_results"] is not None:
+                print(f"    Results: {result['rerank_results']} ranked documents")
             print(f"    E2E {format_ms(result['e2e_ms'])} ms")
         elif "image_content" in result:
             if result["image_content"] is not None:
@@ -1297,6 +1367,7 @@ def print_run_report(run, args, modalities):
         else "Image edit results" if args.endpoint == "/v1/images/edits"
         else "Image generation results" if args.endpoint == "/v1/images/generations"
         else "Transcription results" if args.endpoint == "/v1/audio/transcriptions"
+        else "Rerank results" if args.endpoint == "/v1/rerank"
         else "Text completion results" if args.endpoint == "/v1/completions"
         else "Streaming results"
     )
@@ -1352,7 +1423,7 @@ def print_run_report(run, args, modalities):
         ])
         if run["empty_transcripts"]:
             print(f"  {run['empty_transcripts']} empty transcript(s) excluded from latency.")
-    elif args.endpoint in ("/v1/embeddings",) + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",):
+    elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",):
         print_latency_table([("End-to-end", samples["e2e_ms"], "ms")])
         if args.endpoint in IMAGE_ENDPOINTS and run["unverified_responses"]:
             print(
@@ -1422,7 +1493,7 @@ def print_run_report(run, args, modalities):
                     ("First transcript text", [r["ttft_ms"] for r in pod_results if r["ttft_ms"] is not None], "ms"),
                     ("End-to-end", [r["e2e_ms"] for r in pod_results], "ms"),
                 ])
-            elif args.endpoint in ("/v1/embeddings",) + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",):
+            elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",):
                 print_latency_table([("End-to-end", [r["e2e_ms"] for r in pod_results], "ms")])
             elif args.endpoint == "/v1/audio/speech":
                 print_latency_table([
@@ -1440,6 +1511,16 @@ def print_run_report(run, args, modalities):
     print_section("Notes")
     if args.endpoint == "/v1/embeddings":
         print("  Embeddings are non-streaming; latency covers the complete response.")
+    elif args.endpoint == "/v1/rerank":
+        print("  Rerank is non-streaming; latency covers the complete response.")
+        print("  Validation is shape-level: one result per submitted document, unique")
+        print("  in-range indices, finite relevance scores. Ranking quality is not")
+        print("  judged. top_n is omitted, so the server ranks every document; the")
+        print("  effective query and document lists are recorded with the run.")
+        print("  All requests reuse the same query and documents; server-side caching")
+        print("  may warm up across requests. Use a larger fixed corpus for live")
+        print("  scorer comparisons so requests overlap long enough to observe load")
+        print("  differences.")
     elif args.endpoint == "/v1/audio/transcriptions":
         print("  Transcription output is " + ("streaming" if args.transcription_stream else "non-streaming") + "; latency covers the HTTP request")
         print("  (including the multipart upload) and response validation, but not local")
@@ -1523,7 +1604,7 @@ def print_suite_report(runs, args, modalities):
             f"{valid_note}  |  "
             f"failed {run['failed_responses']}  |  {run['duration_seconds']:.1f} s"
         )
-        if args.endpoint in ("/v1/embeddings",) + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",):
+        if args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",):
             if args.endpoint == "/v1/audio/transcriptions" and args.transcription_stream:
                 print(f"     First transcript p50/p99 {suite_value(run, 'ttft_ms', 'p50')}/{suite_value(run, 'ttft_ms', 'p99')} ms")
             print(f"     E2E p50/p99 {suite_value(run, 'e2e_ms', 'p50')}/{suite_value(run, 'e2e_ms', 'p99')} ms")
@@ -1566,6 +1647,10 @@ def print_suite_report(runs, args, modalities):
     print("  Profiles run sequentially; requests within each run use the stated concurrency.")
     if args.endpoint == "/v1/embeddings":
         print("  Embeddings are non-streaming; latency covers the complete response.")
+    elif args.endpoint == "/v1/rerank":
+        print("  Rerank is non-streaming; latency covers the complete response. Validation")
+        print("  is shape-level (one result per document, finite scores); ranking quality")
+        print("  is not judged. The effective query and document lists are recorded.")
     elif args.endpoint == "/v1/audio/transcriptions":
         print("  Transcription output is " + ("streaming" if args.transcription_stream else "non-streaming") + "; latency is reported only for responses with a")
         print("  nonempty transcript (see the single-run report for details). All requests reuse")
@@ -1611,6 +1696,7 @@ def main():
     parser.add_argument("--model", default="qwen3-omni")
     parser.add_argument("--prompt", help="Request prompt; a sensible default per endpoint is applied when omitted. For /v1/audio/transcriptions the prompt is an optional recognition hint and is never defaulted.")
     parser.add_argument("--prompts-file", type=Path, help="One prompt per nonempty line; cycles through them.")
+    parser.add_argument("--documents-file", type=Path, help="Rerank documents, one per nonempty line (default: three short built-in documents). Sent with every request; the effective list is recorded with the run. Use a larger fixed corpus for live scorer comparisons.")
     parser.add_argument("--modalities", default="text,audio", help="Chat-completions output: text, audio, or text,audio.")
     parser.add_argument("--voice", help="Optional audio voice passed to the API.")
     parser.add_argument("--audio-format", help="Optional audio format passed to the API.")
@@ -1685,6 +1771,8 @@ def main():
         parser.error("--language applies only to /v1/audio/transcriptions runs")
     if args.transcription_stream and args.endpoint != "/v1/audio/transcriptions":
         parser.error("--transcription-stream applies only to /v1/audio/transcriptions runs")
+    if args.documents_file and args.endpoint != "/v1/rerank":
+        parser.error("--documents-file applies only to /v1/rerank runs")
     if args.max_tokens is not None and args.endpoint != "/v1/completions":
         parser.error("--max-tokens applies only to /v1/completions runs")
     if args.max_tokens is not None and args.max_tokens < 1:
@@ -1712,6 +1800,8 @@ def main():
         modalities = ["audio"]
     elif args.endpoint == "/v1/completions":
         modalities = ["text"]
+    elif args.endpoint == "/v1/rerank":
+        modalities = ["rerank"]
     else:
         modalities = [part.strip() for part in args.modalities.split(",")]
         if not modalities or len(set(modalities)) != len(modalities) or any(
@@ -1726,6 +1816,22 @@ def main():
             parser.error(f"cannot read --prompts-file: {error}")
         if not prompts:
             parser.error("--prompts-file has no nonempty lines")
+
+    # Rerank documents: the effective list (file or built-in default) is
+    # pinned per run and recorded, because document count and length dominate
+    # request cost.
+    args.rerank_documents = None
+    if args.endpoint == "/v1/rerank":
+        if args.documents_file:
+            try:
+                documents = [line.strip() for line in args.documents_file.read_text().splitlines() if line.strip()]
+            except OSError as error:
+                parser.error(f"cannot read --documents-file: {error}")
+            if not documents:
+                parser.error("--documents-file has no nonempty lines")
+        else:
+            documents = list(RERANK_DOCUMENTS_DEFAULT)
+        args.rerank_documents = documents
 
     tokenizer = None
     # Chat runs require the tokenizer for the TPOT estimate; completions runs
@@ -1788,6 +1894,17 @@ def main():
                 "modalities": modalities,
                 "prompts": prompts,
                 "max_tokens": args.max_tokens,
+            })
+        if args.endpoint == "/v1/rerank":
+            # Effective query sequence and ordered document list, so imported
+            # CLI reports carry the same workload provenance as dashboard runs
+            # and Compare can check them.
+            payload.update({
+                "model": args.model,
+                "endpoint": endpoint_url(args.url, args.endpoint),
+                "modalities": modalities,
+                "prompts": prompts,
+                "rerank_documents": args.rerank_documents,
             })
         args.output_json.write_text(json.dumps(payload, indent=2) + "\n")
         print(f"\nSaved detailed JSON: {args.output_json}")

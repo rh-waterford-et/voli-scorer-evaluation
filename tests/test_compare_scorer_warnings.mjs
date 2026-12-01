@@ -23,3 +23,19 @@ test('workload mismatches still block highlighting even when scorers have warnin
   assert.equal(result.comparable, false)
   assert.equal(result.warnings.size, 1)
 })
+
+test('diagnostic scorers are separated from warnings without blocking the comparison', () => {
+  const checks = { tokenLoad: { severity: 'diagnostic', reasons: ['no request-derived signal'] } }
+  const result = comparisonState([], ['tokenLoad', 'baseline'], checks)
+  assert.equal(result.comparable, true)
+  assert.equal(result.diagnostics.size, 1)
+  assert.equal(result.warnings.size, 0)
+  assert.deepEqual(result.diagnostics.get('tokenLoad').reasons, checks.tokenLoad.reasons)
+})
+
+test('diagnostic takes precedence over warning for the same profile', () => {
+  const checks = { mixed: { severity: 'diagnostic', reasons: ['no signal'] } }
+  const result = comparisonState([], ['mixed'], checks)
+  assert.equal(result.diagnostics.size, 1)
+  assert.equal(result.warnings.size, 0)
+})

@@ -76,7 +76,15 @@ def _component_present(deployment: Optional[dict], pattern: str) -> bool:
 
 
 def evaluate_scorer(entry: dict, endpoint: str, deployment: Optional[dict]) -> dict:
-    """Curated caveats for one endpoint plus live requirement checks."""
+    """Curated caveats for one endpoint plus live requirement checks.
+
+    A caveat with status "diagnostic" marks a scorer whose input signal
+    provably cannot exist for this endpoint on current router builds (e.g.
+    an endpoint the parser forwards unparsed). Diagnostics are advisory
+    labels like warnings — they do not suppress comparisons; they state that
+    a latency difference cannot demonstrate the diagnostic scorer's effect
+    on this path.
+    """
     statuses: list[str] = []
     reasons: list[str] = []
     details: list[str] = []
@@ -84,7 +92,7 @@ def evaluate_scorer(entry: dict, endpoint: str, deployment: Optional[dict]) -> d
     for caveat in entry.get("caveats") or []:
         if not isinstance(caveat, dict) or endpoint not in (caveat.get("endpoints") or []):
             continue
-        statuses.append("warning")
+        statuses.append("diagnostic" if caveat.get("status") == "diagnostic" else "warning")
         reason = str(caveat.get("reason") or "Check this scorer before interpreting results.")
         reasons.append(reason)
         details.append(str(caveat.get("details") or reason))
@@ -113,19 +121,27 @@ def evaluate_scorer(entry: dict, endpoint: str, deployment: Optional[dict]) -> d
             reasons.append(str(reason))
             details.append("Not found in the EPP pod: " + ", ".join(missing) + ". Components may run as separate services.")
 
-    severity = "warning" if statuses else "ok"
+    severity = "diagnostic" if "diagnostic" in statuses else ("warning" if statuses else "ok")
     return {"severity": severity, "status": severity, "statuses": statuses, "reasons": reasons, "details": details}
 
 
 def evaluate_types(scorer_types: list[str], endpoint: str, caveats: dict, deployment: Optional[dict]) -> dict:
-    """Collect warnings by scorer so mixed profiles identify the affected component."""
+    """Collect warnings by scorer so mixed profiles identify the affected component.
+
+    Severity labels the strongest component concern: diagnostic when any
+    scorer's signal provably cannot exist for this endpoint. Diagnostics are
+    advisory labels like warnings — they do not suppress comparisons.
+    """
     reasons: list[str] = []
     details: list[str] = []
+    any_diagnostic = False
     for scorer_type in scorer_types:
         entry = (caveats.get("scorers") or {}).get(scorer_type)
         if not isinstance(entry, dict):
             continue
         evaluation = evaluate_scorer(entry, endpoint, deployment)
+        if evaluation["severity"] == "diagnostic":
+            any_diagnostic = True
         for reason in evaluation["reasons"]:
             value = f"{scorer_type} — {reason}"
             if value not in reasons:
@@ -134,7 +150,7 @@ def evaluate_types(scorer_types: list[str], endpoint: str, caveats: dict, deploy
             value = f"{scorer_type} — {detail}"
             if value not in details:
                 details.append(value)
-    severity = "warning" if reasons else "ok"
+    severity = "diagnostic" if any_diagnostic else ("warning" if reasons else "ok")
     return {"severity": severity, "status": severity, "statuses": [severity] if reasons else [],
             "reasons": reasons, "details": details, "scorer_types": list(scorer_types)}
 
@@ -143,10 +159,14 @@ def evaluate_scorer_across_endpoints(entry: dict, endpoints: list[str], deployme
     """Builder view: short deduplicated warnings with endpoint-specific detail."""
     reasons: list[str] = []
     details: list[str] = []
+    diagnostic = False
     for endpoint in endpoints:
         evaluation = evaluate_scorer(entry, endpoint, deployment)
+        if evaluation["severity"] == "diagnostic":
+            diagnostic = True
         for reason in evaluation["reasons"]:
             if reason not in reasons:
                 reasons.append(reason)
         details.extend(f"{endpoint}: {detail}" for detail in evaluation["details"])
-    return {"severity": "warning" if reasons else "ok", "reasons": reasons, "details": details}
+    severity = "diagnostic" if diagnostic else ("warning" if reasons else "ok")
+    return {"severity": severity, "reasons": reasons, "details": details}

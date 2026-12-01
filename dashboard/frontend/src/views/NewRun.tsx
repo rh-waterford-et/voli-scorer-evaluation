@@ -26,6 +26,7 @@ const MODEL_PLACEHOLDERS = {
   '/v1/images/generations': 'e.g. flux-2',
   '/v1/images/edits': 'e.g. flux-2',
   '/v1/audio/transcriptions': 'e.g. nemotron-transcribe',
+  '/v1/rerank': 'e.g. Qwen/Qwen3-Reranker-0.6B',
 }
 
 const PLACEHOLDERS = {
@@ -70,6 +71,7 @@ export default function NewRun() {
     | '/v1/images/generations'
     | '/v1/images/edits'
     | '/v1/audio/transcriptions'
+    | '/v1/rerank'
   const [endpoint, setEndpoint] = useState<RunEndpoint>(draft.endpoint ?? '/v1/chat/completions')
   const [model, setModel] = useState(draft.model ?? '')
   const [url, setUrl] = useState(draft.url ?? '')
@@ -111,6 +113,11 @@ export default function NewRun() {
   const [prompts, setPrompts] = useState<Record<string, string>>(draft.prompts ?? {})
   const [promptsMulti, setPromptsMulti] = useState<Record<string, string>>(draft.promptsMulti ?? {})
   const [promptDefaults, setPromptDefaults] = useState<Record<string, string>>({})
+  const [documentDefaults, setDocumentDefaults] = useState<string[] | null>(null)
+  // Rerank documents, one per nonempty line. Prefilled with the script's
+  // default set once it loads; empty falls back to that default.
+  const [documentsText, setDocumentsText] = useState(draft.documentsText ?? '')
+  const [documentsPrefilled, setDocumentsPrefilled] = useState(false)
   const prompt = prompts[endpoint] ?? ''
   const promptsText = promptsMulti[endpoint] ?? ''
   const setPrompt = (value: string) =>
@@ -178,9 +185,21 @@ export default function NewRun() {
   useEffect(() => {
     api
       .defaults()
-      .then((result) => setPromptDefaults(result.prompt_defaults))
+      .then((result) => {
+        setPromptDefaults(result.prompt_defaults)
+        setDocumentDefaults(result.rerank_documents_default ?? [])
+      })
       .catch(() => setPromptDefaults({}))
   }, [])
+
+  // Prefill the rerank documents with the script's default set (single source
+  // of truth) the first time it loads, unless a draft already carries a value.
+  useEffect(() => {
+    if (!documentsPrefilled && documentDefaults?.length && !documentsText.trim()) {
+      setDocumentsText(documentDefaults.join('\n'))
+      setDocumentsPrefilled(true)
+    }
+  }, [documentDefaults, documentsText, documentsPrefilled])
 
   // Prefill the endpoint's default prompt the first time that endpoint is
   // visited (after the defaults map loads). Each endpoint keeps its own
@@ -248,6 +267,7 @@ export default function NewRun() {
       modalities,
       tokenizer,
       maxTokens,
+      documentsText,
       voice,
       audioFormat,
       imageSize,
@@ -264,7 +284,7 @@ export default function NewRun() {
   }, [
     endpoint, model, url, namespace, eppDeployment, eppContainer, series,
     selectedProfiles, loads, promptMode, prompts, promptsMulti, modalities,
-    tokenizer, maxTokens, voice, audioFormat, imageSize, language, transcriptionStream,
+    tokenizer, maxTokens, documentsText, voice, audioFormat, imageSize, language, transcriptionStream,
     sessionLength, sessionHeader, eppScores, noBackendLookup, gatewayWait,
     eppWait, timeoutSeconds,
   ])
@@ -353,6 +373,9 @@ export default function NewRun() {
       if (tokenizer.trim()) params.tokenizer = tokenizer.trim()
       params.max_tokens = maxTokens
     }
+    if (endpoint === '/v1/rerank' && documentsText.trim()) {
+      params.documents_text = documentsText
+    }
     if ((endpoint === '/v1/images/generations' || endpoint === '/v1/images/edits') && imageSize.trim()) {
       params.image_size = imageSize.trim()
     }
@@ -439,6 +462,7 @@ export default function NewRun() {
 
   const isChat = endpoint === '/v1/chat/completions'
   const isCompletions = endpoint === '/v1/completions'
+  const isRerank = endpoint === '/v1/rerank'
 
   return (
     <div>
@@ -474,7 +498,7 @@ export default function NewRun() {
           <div>
             <label>
               Endpoint
-              <HelpHint text="Choose chat, text completions, TTS, text embeddings, image generation, image editing, or audio transcription. Chat requires a tokenizer; completions accept one optionally. Transcription can stream its response; edits and transcriptions need an uploaded file." />
+              <HelpHint text="Choose chat, text completions, TTS, text embeddings, rerank, image generation, image editing, or audio transcription. Chat requires a tokenizer; completions accept one optionally. Transcription can stream its response; edits and transcriptions need an uploaded file." />
             </label>
             <select value={endpoint} onChange={(e) => {
               const next = e.target.value as typeof endpoint
@@ -486,6 +510,7 @@ export default function NewRun() {
               <option value="/v1/chat/completions">/v1/chat/completions (chat)</option>
               <option value="/v1/completions">/v1/completions (text completion)</option>
               <option value="/v1/embeddings">/v1/embeddings (text embeddings)</option>
+              <option value="/v1/rerank">/v1/rerank (rerank)</option>
               <option value="/v1/audio/speech">/v1/audio/speech (TTS)</option>
               <option value="/v1/audio/transcriptions">/v1/audio/transcriptions (speech to text)</option>
               <option value="/v1/images/generations">/v1/images/generations (image generation)</option>
@@ -801,6 +826,16 @@ export default function NewRun() {
             </label>
             <textarea rows={6} value={promptsText} onChange={(e) => setPromptsText(e.target.value)}
               placeholder={'e.g.\nHello. Your report is ready.\nGood morning, welcome to the briefing.\n(empty uses the single prompt above)'} />
+          </div>
+        )}
+        {isRerank && (
+          <div style={{ marginTop: 12 }}>
+            <label>
+              Documents
+              <HelpHint text="Rerank documents, one per nonempty line, sent with every request; the effective list is recorded with the run and compared. Prefilled with the script's default (three short documents) for smoke tests. Use a larger fixed corpus for live scorer comparisons so requests overlap long enough to observe load differences. Document count and length dominate request cost." />
+            </label>
+            <textarea rows={4} value={documentsText} onChange={(e) => setDocumentsText(e.target.value)}
+              placeholder={'one document per line; empty uses the script default'} />
           </div>
         )}
       </div>

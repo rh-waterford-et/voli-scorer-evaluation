@@ -152,6 +152,16 @@ function RequestsTable({ run, isTranscription }: { run: ScriptRun; isTranscripti
   if (requests.some((r) => r.embedding_dimensions != null)) {
     columns.splice(3, 0, { key: 'dimensions', label: 'Dimensions', align: 'right', sort: (r) => r.embedding_dimensions ?? null, render: (r) => fmtInt(r.embedding_dimensions) })
   }
+  if (requests.some((r) => r.rerank_results != null)) {
+    columns.splice(3, 0, {
+      key: 'rerank',
+      label: 'Results',
+      title: 'Ranked results returned: one per submitted document, unique in-range indices, finite scores. Ranking quality is not judged.',
+      align: 'right',
+      sort: (r) => r.rerank_results ?? null,
+      render: (r) => fmtInt(r.rerank_results),
+    })
+  }
   if (requests.some((r) => r.image_content != null)) {
     columns.splice(3, 0, {
       key: 'image',
@@ -299,6 +309,8 @@ export default function RunView() {
         ? '/v1/audio/speech'
         : detail.results.endpoint?.endsWith('/v1/completions')
         ? '/v1/completions'
+        : detail.results.endpoint?.endsWith('/v1/rerank')
+        ? '/v1/rerank'
         : '/v1/chat/completions')
     setCaveatNotes([])
     setScorerWarningError(false)
@@ -363,6 +375,7 @@ export default function RunView() {
   // Completions have no reasoning split, so TTFO always equals TTFT; hide the
   // duplicate column rather than showing it twice.
   const isCompletions = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/completions')
+  const isRerank = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/rerank')
   const metricKeys = useMemo(
     () => METRIC_ORDER.filter(
       (key) => !(isCompletions && key === 'ttfo_ms') && runs.some((run) => (run.metrics?.[key]?.n ?? 0) > 0),
@@ -529,6 +542,9 @@ export default function RunView() {
               {' '}· modalities <code>{(detail.results.modalities ?? []).join(',') || '—'}</code>
               {isCompletions && detail.results.max_tokens != null && (
                 <> · max tokens <code>{detail.results.max_tokens}</code></>
+              )}
+              {isRerank && detail.results.rerank_documents != null && (
+                <> · documents <code>{detail.results.rerank_documents.length}</code></>
               )}
               {isTranscription && <> · transcription <code>{(detail.results.transcription_stream ?? params?.transcription_stream) == null ? 'unknown' : (detail.results.transcription_stream ?? params?.transcription_stream) ? 'streaming' : 'batch'}</code></>}
             </>

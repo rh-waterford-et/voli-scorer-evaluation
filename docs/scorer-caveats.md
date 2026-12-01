@@ -22,6 +22,26 @@ can therefore feed a token-load signal, but the effective signal depends on
 the deployed parser, token backend and load-accounting settings, exactly as
 for chat completions.
 
+Rerank entries were added the same day from the same review. The OpenAI
+parser does not claim any rerank path, so the default parser list forwards
+`/v1/rerank` through `passthrough-parser` without interpretation: no model
+field, no query or document tokens. Only `token-load-scorer` carries a
+**diagnostic** status for this endpoint — the workload's query and document
+sizes provably cannot influence it, so a rerank token-load ranking cannot be
+attributed to that scorer. The other request-derived scorers carry warnings:
+their specific claims (predictions, cache affinity, fit) are unsupported on
+the passthrough path, but they either fall back to a composite
+(latency-scorer), degrade to spreading (no-hit LRU), or have no effect
+(mm-embeddings cache) — a profile-level result can still be useful when
+another scorer or fallback influenced the pick. Metric-based scorers (queue,
+active-request, KV utilization) still work; KV metric relevance for reranker
+deployments stays a warning. Two deployment notes: an explicit
+`requestHandler.parsers` list without `passthrough-parser` rejects rerank
+requests outright, and response `usage.total_tokens` arrives after the pick,
+so it cannot establish a pre-routing signal. Parser support (PR #1361) is
+closed unmerged; 3.7 reranker body-based routing is planned at the Praxis
+gateway, not EPP.
+
 Token-load accounting now carries a warning: output estimation defaults
 off, input load can be released at first response, and prefix-match data can
 discount input even without a prefix scorer in the selected profile. New main
@@ -38,6 +58,12 @@ for never-scraped endpoints, ranks endpoints without predictions behind predicte
 candidates, and uses a KV/queue/prefix fallback when no predictions exist.
 
 All scorer caveats appear as warnings with short explanations and expandable
-details. They do not suppress Compare winner highlighting. A warning identifies
-the affected scorer in mixed profiles; no warning does not establish operability.
-Checks use the current configuration and cluster view, not a historical snapshot.
+details. They do not suppress Compare winner highlighting — a highlighted
+profile has the best observed latency for the selected metric, which does not
+attribute the result to any scorer. Diagnostic-status caveats are the same
+kind of advisory label, worded more strongly: they mark a structural absence
+of the scorer's signal for the endpoint (token-load on rerank's passthrough
+path), and state that a latency difference cannot demonstrate that scorer's
+effect there. A warning identifies the affected scorer in mixed profiles; no
+warning does not establish operability.
+Checks use the current configuration and cluster view, not a historical run snapshot.

@@ -272,9 +272,12 @@ class RunManager:
         prompts_path = None
         if (params.prompts_text or "").strip():
             prompts_path = self.store.prompts_path(run_id)
+        documents_path = None
+        if (params.documents_text or "").strip():
+            documents_path = self.store.documents_path(run_id)
         for profile in params.profile_names:
             result_path = self.store.profile_result_path(run_id, profile)
-            argv = self.command + params.attempt_argv(profile, result_path, prompts_path)
+            argv = self.command + params.attempt_argv(profile, result_path, prompts_path, documents_path)
             attempts.append({
                 "name": profile,
                 "status": "queued",
@@ -316,6 +319,8 @@ class RunManager:
         profiles_dir.mkdir(parents=True, exist_ok=True)
         if (params.prompts_text or "").strip():
             self.store.write_prompts(run_id, params.prompts_text)
+        if (params.documents_text or "").strip():
+            self.store.write_documents(run_id, params.documents_text)
         with self._lock:
             meta["profiles"] = attempts
         self.store.save(meta)

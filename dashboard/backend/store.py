@@ -66,6 +66,7 @@ def normalize_output(document) -> Optional[dict]:
             "transcription_stream": document.get("transcription_stream"),
             "prompts": document.get("prompts"),
             "max_tokens": document.get("max_tokens"),
+            "rerank_documents": document.get("rerank_documents"),
             "runs": document["runs"],
         }
     if "profile" in document and "metrics" in document:
@@ -79,6 +80,7 @@ def normalize_output(document) -> Optional[dict]:
             "transcription_stream": document.get("transcription_stream"),
             "prompts": document.get("prompts"),
             "max_tokens": document.get("max_tokens"),
+            "rerank_documents": document.get("rerank_documents"),
             "runs": [document],
         }
     return None
@@ -137,6 +139,15 @@ class RunStore:
 
     def prompts_path(self, run_id: str) -> Path:
         return self.run_dir(run_id) / "prompts.txt"
+
+    def documents_path(self, run_id: str) -> Path:
+        return self.run_dir(run_id) / "documents.txt"
+
+    def write_documents(self, run_id: str, text: str) -> Path:
+        path = self.documents_path(run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
 
     def save_run_input(self, run_id: str, data: bytes, filename: str) -> tuple[Path, dict]:
         """Store an uploaded run input file (image or audio) inside the run directory.
@@ -257,6 +268,7 @@ class RunStore:
         model = endpoint = image_size = edit_image = transcribe_audio = language = transcription_hints = transcription_stream = None
         prompts = None
         max_tokens = None
+        rerank_documents = None
         modalities: list = []
         for attempt in meta.get("profiles", []):
             relative = attempt.get("result_file")
@@ -286,6 +298,8 @@ class RunStore:
                 prompts = normalized.get("prompts")
             if max_tokens is None:
                 max_tokens = normalized.get("max_tokens")
+            if rerank_documents is None:
+                rerank_documents = normalized.get("rerank_documents")
             modalities = modalities or normalized["modalities"] or []
             runs.extend(normalized["runs"])
         if not runs:
@@ -318,7 +332,8 @@ class RunStore:
                 "image_size": image_size, "edit_image": edit_image,
                 "transcribe_audio": transcribe_audio, "transcription_hints": transcription_hints,
                 "language": language, "transcription_stream": transcription_stream,
-                "prompts": prompts, "max_tokens": max_tokens, "runs": runs}
+                "prompts": prompts, "max_tokens": max_tokens,
+                "rerank_documents": rerank_documents, "runs": runs}
 
     def ensure_summary(self, meta: dict) -> Optional[dict]:
         summary = meta.get("summary")

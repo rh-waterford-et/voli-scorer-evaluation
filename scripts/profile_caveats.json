@@ -1,6 +1,6 @@
 {
   "verified_as_of": "2026-12-01",
-  "note": "Source review on 2026-11-23: llm-d-router v1.0.0 and main at 8f372a856464be9cf6fb009b6b433d43af531ddb; related vLLM-Omni and latency-predictor main. /v1/completions entries added 2026-12-01 from a source review of main at 3d81f830cbfce467add911fd0e5ab9345c0765bf: the OpenAI parser claims completions (a long-supported path), reading prompt, model, the max_tokens output cap and stream mode, and both the estimate backend (prompt text pseudo-tokens) and the vLLM render backend (including token-ID arrays) tokenize it. Warnings prompt checks; they do not block comparisons. The dashboard does not verify router versions, signals, backend cache hits or predictor health. Checks use current configuration, not a historical run snapshot.",
+  "note": "Source review on 2026-11-23: llm-d-router v1.0.0 and main at 8f372a856464be9cf6fb009b6b433d43af531ddb; related vLLM-Omni and latency-predictor main. /v1/completions entries added 2026-12-01 from a source review of main at 3d81f830cbfce467add911fd0e5ab9345c0765bf: the OpenAI parser claims completions (a long-supported path), reading prompt, model, the max_tokens output cap and stream mode, and both the estimate backend (prompt text pseudo-tokens) and the vLLM render backend (including token-ID arrays) tokenize it. /v1/rerank entries added the same day from the same review: the OpenAI parser does not claim any rerank path, so the default parser list forwards rerank requests through passthrough-parser without interpretation. Only token-load-scorer carries status diagnostic for this endpoint — the workload's query and document sizes provably cannot influence it, so a rerank token-load ranking cannot be attributed to that scorer. The other request-derived scorers carry warnings: their specific claims (predictions, cache affinity, fit) are unsupported on the passthrough path, but they either fall back to a composite, degrade to spreading, or have no effect — a profile-level result can still be useful when another scorer or fallback influenced the pick. Diagnostics are advisory labels like warnings — they never suppress comparisons; they state that a latency difference cannot demonstrate the diagnostic scorer's effect on this path. The dashboard does not verify router versions, signals, backend cache hits or predictor health. Checks use current configuration, not a historical run snapshot.",
   "scorers": {
     "latency-scorer": {
       "requirements": [
@@ -72,6 +72,14 @@
         },
         {
           "endpoints": [
+            "/v1/rerank"
+          ],
+          "status": "warning",
+          "reason": "Latency predictions have no request data on current router builds: rerank requests are forwarded unparsed.",
+          "details": "The OpenAI parser does not claim /v1/rerank; the default parser list forwards it through passthrough-parser, so the model field, query and documents are not extracted and latency prediction has no request data for this workload. With no predictions the scorer falls back to a KV/queue/prefix composite, so a profile-level result can still be useful when that fallback influenced the pick — but it cannot be attributed to latency prediction. Response usage arrives after the pick and cannot establish a pre-routing signal. An explicit requestHandler.parsers list without passthrough-parser rejects rerank requests outright. Parser support (PR #1361) is closed unmerged; 3.7 reranker body-based routing is planned at the gateway, not EPP."
+        },
+        {
+          "endpoints": [
             "/v1/chat/completions",
             "/v1/completions",
             "/v1/audio/speech",
@@ -135,6 +143,14 @@
           "status": "warning",
           "reason": "Check the request token producer and whether the backend actually reuses this cache.",
           "details": "Completions prompts are tokenized by the estimate backend (pseudo-tokens) or rendered by the vLLM backend, which also handles token-ID prompt arrays. Estimate-backed matching is approximate; precise matching needs real request tokens and compatible engine KV events. Verify the deployed producer and actual backend cache reuse."
+        },
+        {
+          "endpoints": [
+            "/v1/rerank"
+          ],
+          "status": "warning",
+          "reason": "No prefix-match data on current router builds: rerank requests are forwarded unparsed.",
+          "details": "The OpenAI parser does not claim /v1/rerank; the default parser list forwards it through passthrough-parser, so no request tokens or prefix data exist for this workload and this scorer cannot distinguish replicas by cache affinity — expect tied scores rather than a cache signal. An explicit parser list without passthrough-parser rejects rerank requests outright. Parser support (PR #1361) is closed unmerged."
         }
       ]
     },
@@ -187,6 +203,14 @@
           "status": "warning",
           "reason": "Check the token estimate and endpoint length ranges for this workload.",
           "details": "The parser reads the prompt and the max_tokens output cap; the estimate backend tokenizes prompt text and the vLLM render backend also renders completions. Estimate-backed pseudo-tokens are approximate context lengths, not exact model tokens. Verify the deployed producer and endpoint range labels."
+        },
+        {
+          "endpoints": [
+            "/v1/rerank"
+          ],
+          "status": "warning",
+          "reason": "No token estimate on current router builds: rerank requests are forwarded unparsed.",
+          "details": "The OpenAI parser does not claim /v1/rerank; the default parser list forwards it through passthrough-parser, so query and document token counts are not produced and this scorer receives no request-size data for this workload — unlabeled endpoints receive a neutral score, so expect tied scores rather than a fit signal. An explicit parser list without passthrough-parser rejects rerank requests outright."
         }
       ]
     },
@@ -239,6 +263,14 @@
           "status": "warning",
           "reason": "Input is estimated. Check whether the deployed router and producer support this workload.",
           "details": "The parser reads the prompt and the max_tokens output cap (the tool pins and records the cap); the estimate backend tokenizes prompt text and the vLLM render backend also renders completions. The effective load signal still depends on the deployed parser, token backend and producer accounting — verify input estimates and overlapping-request scores."
+        },
+        {
+          "endpoints": [
+            "/v1/rerank"
+          ],
+          "status": "diagnostic",
+          "reason": "No request-derived token signal on current router builds: rerank requests are forwarded unparsed.",
+          "details": "The OpenAI parser does not claim /v1/rerank; the default parser list forwards it through passthrough-parser, so query and document sizes cannot influence this scorer for rerank workloads on current builds. Response usage arrives after the pick and cannot establish a pre-routing signal. For replica selection with a verified signal, use active-request or queue metrics. An explicit parser list without passthrough-parser rejects rerank requests outright. Parser support (PR #1361) is closed unmerged; 3.7 reranker body-based routing is planned at the gateway, not EPP."
         },
         {
           "endpoints": [
@@ -305,6 +337,14 @@
           "status": "warning",
           "reason": "Check prefix-match data; without it, requests are treated as cold.",
           "details": "Estimate-backed completions matching is approximate; the vLLM render backend supplies real tokens. Without match data all requests are treated as cold and only LRU spreading is tested. Verify the deployed producer and validate presumed warm and cold cases."
+        },
+        {
+          "endpoints": [
+            "/v1/rerank"
+          ],
+          "status": "warning",
+          "reason": "No prefix-match data on current router builds: rerank requests are forwarded unparsed.",
+          "details": "The OpenAI parser does not claim /v1/rerank; the default parser list forwards it through passthrough-parser, so no match data exists and all requests are treated as cold — the experiment tests LRU spreading only, which remains a real routing effect on this workload, but not warm-cache awareness. An explicit parser list without passthrough-parser rejects rerank requests outright."
         }
       ]
     },
@@ -337,6 +377,14 @@
           "status": "warning",
           "reason": "Check media features and whether the backend actually reuses its encoder cache.",
           "details": "Main with merged PR #3964 and the estimate backend can supply an uploaded-audio feature; v1.0.0 defaults to passthrough. For this route the cache producer needs token-produced media metadata. Verify deployed producers, modeled cache capacity and actual backend encoder-cache reuse; a predicted match is not an engine hit."
+        },
+        {
+          "endpoints": [
+            "/v1/rerank"
+          ],
+          "status": "warning",
+          "reason": "No input media or media features on current router builds: rerank requests are forwarded unparsed.",
+          "details": "Rerank queries and documents are text, so there is no input media to reuse, and the passthrough path supplies no media features regardless. This scorer will not influence routing for this workload on current builds — the same no-effect case as text-only chat, not a distorting signal."
         }
       ]
     },
@@ -355,6 +403,14 @@
           "status": "warning",
           "reason": "Check that EPP receives a useful KV-cache metric for the relevant stage.",
           "details": "Verify a meaningful per-endpoint KV metric and its stage labels. Checked main adds a built-in vllm-omni engine mapping for pipeline waiting/running counts but deliberately leaves KV usage unmapped; a successful scrape can then leave KV usage at zero and yield tied high scores. A custom AR-stage mapping may supply KV data, but it does not measure the whole multimodal pipeline or total GPU load. The dashboard does not inspect the mapping."
+        },
+        {
+          "endpoints": [
+            "/v1/rerank"
+          ],
+          "status": "warning",
+          "reason": "Check that the reranker deployment exposes a useful KV-cache metric.",
+          "details": "This is a metric-based scorer, so the passthrough request path does not disable it, but rerank score models may not expose the same KV metrics as generative models; verify metric families, engine-type labels and any mapping. Active-request and queue signals are the verified alternatives for replica selection on the passthrough path."
         }
       ]
     }

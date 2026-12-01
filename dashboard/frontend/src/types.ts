@@ -73,6 +73,7 @@ export interface RequestResult {
   transcript_chars?: number | null
   transcript_empty?: boolean | null
   transcript_format?: string | null
+  rerank_results?: number | null
   text?: string | null
   ttft_ms?: number | null
   ttfo_ms?: number | null
@@ -146,6 +147,8 @@ export interface RunParams {
   runs: { iterations: number; concurrency: number }[]
   prompt?: string | null
   prompts_text?: string | null
+  // Rerank documents, one per nonempty line; empty = the script's default set
+  documents_text?: string | null
   modalities?: string
   voice?: string | null
   audio_format?: string | null
@@ -188,6 +191,8 @@ export interface ResultsDoc {
   // /v1/completions workload provenance written by the script
   prompts?: string[] | null
   max_tokens?: number | null
+  // /v1/rerank workload provenance written by the script
+  rerank_documents?: string[] | null
   runs: ScriptRun[]
 }
 
@@ -247,7 +252,7 @@ export interface ProfileListResponse {
 
 // -- scorer caveats / operability --------------------------------------------------
 
-export type CheckSeverity = 'ok' | 'warning'
+export type CheckSeverity = 'ok' | 'warning' | 'diagnostic'
 
 export interface ProfileCheck {
   severity: CheckSeverity

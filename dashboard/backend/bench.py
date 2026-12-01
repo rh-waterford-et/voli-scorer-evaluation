@@ -13,7 +13,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
-ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions")
+ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/rerank")
 
 
 class LoadSetting(BaseModel):
@@ -26,7 +26,7 @@ class LoadSetting(BaseModel):
 class RunParams(BaseModel):
     """Benchmark parameters; mirrors the stream_metrics.py flags we expose."""
 
-    endpoint: Literal["/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions"] = "/v1/audio/speech"
+    endpoint: Literal["/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/rerank"] = "/v1/audio/speech"
     model: str = Field(default="qwen3-tts", min_length=1)
     url: str = Field(default="http://10.6.62.51:31670", min_length=1)
     # Required: the caller picks profiles explicitly. "default" is a valid
@@ -36,6 +36,9 @@ class RunParams(BaseModel):
 
     prompt: Optional[str] = None
     prompts_text: Optional[str] = None  # multi-line; each nonempty line is one prompt
+    # Rerank documents, multi-line; each nonempty line is one document. Empty
+    # means the script's built-in default set.
+    documents_text: Optional[str] = None
     modalities: str = "text,audio"  # chat-completions output only
     voice: Optional[str] = None
     audio_format: Optional[str] = None
@@ -79,6 +82,8 @@ class RunParams(BaseModel):
             raise ValueError("transcription_stream applies only to transcription runs")
         if self.max_tokens is not None and self.endpoint != "/v1/completions":
             raise ValueError("max_tokens applies only to /v1/completions runs")
+        if (self.documents_text or "").strip() and self.endpoint != "/v1/rerank":
+            raise ValueError("documents_text applies only to /v1/rerank runs")
         if self.endpoint == "/v1/chat/completions" and not (self.tokenizer or "").strip():
             raise ValueError("tokenizer is required for /v1/chat/completions runs")
         if self.session_length == 1:
@@ -107,7 +112,13 @@ class RunParams(BaseModel):
             return ["--prompt", self.prompt]
         return []
 
-    def common_argv(self, result_path: Path, prompts_path: Optional[Path]) -> list[str]:
+    def documents_args(self, documents_path: Optional[Path]) -> list[str]:
+        if (self.documents_text or "").strip():
+            return ["--documents-file", str(documents_path)]
+        return []
+
+    def common_argv(self, result_path: Path, prompts_path: Optional[Path],
+                    documents_path: Optional[Path] = None) -> list[str]:
         argv = [
             "--url", self.url,
             "--endpoint", self.endpoint,
@@ -123,6 +134,7 @@ class RunParams(BaseModel):
             "--output-json", str(result_path),
         ]
         argv += self.prompt_args(prompts_path)
+        argv += self.documents_args(documents_path)
         for setting in self.runs:
             argv += ["--run", f"{setting.iterations}x{setting.concurrency}"]
         if self.endpoint == "/v1/chat/completions":
@@ -167,5 +179,6 @@ class RunParams(BaseModel):
             argv += ["--epp-config-key", self.epp_config_key]
         return argv
 
-    def attempt_argv(self, profile: str, result_path: Path, prompts_path: Optional[Path]) -> list[str]:
-        return self.common_argv(result_path, prompts_path) + ["--profile", profile]
+    def attempt_argv(self, profile: str, result_path: Path, prompts_path: Optional[Path],
+                     documents_path: Optional[Path] = None) -> list[str]:
+        return self.common_argv(result_path, prompts_path, documents_path) + ["--profile", profile]

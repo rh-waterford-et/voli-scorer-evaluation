@@ -109,9 +109,9 @@ uv pip install --python dashboard/.venv/bin/python -r dashboard/backend/requirem
 ```
 
 For `/v1/chat/completions` runs, the benchmark needs a tokenizer, so install
-`transformers` into the same venv (TTS, embeddings, image and transcription
-runs need nothing extra; `/v1/completions` runs accept a tokenizer optionally
-as the TPOT fallback):
+`transformers` into the same venv (TTS, embeddings, rerank, image and
+transcription runs need nothing extra; `/v1/completions` runs accept a
+tokenizer optionally as the TPOT fallback):
 
 ```bash
 uv pip install --python dashboard/.venv/bin/python transformers
@@ -129,7 +129,9 @@ Then open <http://localhost:8765>.
 Each endpoint has a default request prompt, prefilled in the run form and
 served from the benchmark script (`GET /api/defaults`), so the form always
 shows what the CLI sends with `--prompt` omitted. Transcription prompts are
-optional recognition hints and are never defaulted.
+optional recognition hints and are never defaulted. Rerank runs additionally
+prefill the script's default documents (three short texts); the prompt is the
+query.
 
 ### Endpoint behavior
 
@@ -144,6 +146,17 @@ optional recognition hints and are never defaulted.
   deployed server serves the path before running.
 - `/v1/embeddings` reports the returned vector's dimension and end-to-end
   latency. Embeddings do not stream.
+- `/v1/rerank` sends the minimal rerank contract (`model`, `query`,
+  `documents`) and reports end-to-end latency. Validation is shape-level —
+  one result per submitted document, unique in-range indices, finite scores;
+  ranking quality is not judged, and document echoes are optional. The
+  effective query and ordered document list are recorded and compared;
+  documents default to three short texts (served from the script) and can be
+  overridden per run. On current router builds the request is forwarded
+  unparsed (default parser list), so token-load is labeled diagnostic — a
+  rerank token-load ranking cannot be attributed to that scorer on this
+  path. The label is advisory like all caveats; evaluate replica selection
+  with active-request or queue metrics instead.
 - `/v1/images/generations` and `/v1/images/edits` request one image and
   report end-to-end latency. Only base64 PNG responses with a valid header
   count towards latency; other recognized formats and URL-only responses are

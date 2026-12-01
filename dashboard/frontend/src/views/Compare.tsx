@@ -20,7 +20,7 @@ import { useTheme } from '../theme'
 import type { ProfilesCheckResponse, RunDetail, ScriptRun } from '../types'
 import { comparisonState } from '../comparisonPolicy'
 import { METRIC_LABELS, METRIC_ORDER, fmtMs, loadLabel } from '../format'
-import { isTranscription, promptOf, transcriptionModeState } from '../comparePrompts'
+import { isTranscription, promptOf, transcriptionModeState, documentsOf } from '../comparePrompts'
 
 type Stat = 'mean' | 'p50' | 'p99'
 
@@ -86,11 +86,10 @@ export default function Compare() {
 
   // Scorer operability for the compared profiles (first run's endpoint; a
   // real endpoint mismatch is flagged separately by the confounder check).
-  useEffect(() => {
-    if (!details.length) return
+  const comparisonEndpoint = useMemo(() => {
+    if (!details.length) return null
     const first = details[0]
-    const endpoint =
-      first.params?.endpoint ??
+    return first.params?.endpoint ??
       (first.results?.endpoint?.includes('/v1/audio/transcriptions')
         ? '/v1/audio/transcriptions'
         : first.results?.endpoint?.includes('/v1/images/edits')
@@ -103,22 +102,30 @@ export default function Compare() {
         ? '/v1/audio/speech'
         : first.results?.endpoint?.endsWith('/v1/completions')
         ? '/v1/completions'
+        : first.results?.endpoint?.endsWith('/v1/rerank')
+        ? '/v1/rerank'
         : '/v1/chat/completions')
+  }, [details])
+
+  useEffect(() => {
+    if (!details.length || !comparisonEndpoint) return
+    const endpoint = comparisonEndpoint
     setScorerCheck(null)
     setScorerWarningError(false)
     return startWarningChecks({
       local: () => api.builtinProfiles().then((result) => api.localProfileCheck(endpoint, result.profiles)),
       live: () => api.profileCheck(endpoint, {
-        namespace: first.params?.namespace ?? 'vllm-omni-validation',
-        epp_deployment: first.params?.epp_deployment ?? 'endpoint-picker-epp',
-        epp_container: first.params?.epp_container ?? 'epp',
+        namespace: details[0].params?.namespace ?? 'vllm-omni-validation',
+        epp_deployment: details[0].params?.epp_deployment ?? 'endpoint-picker-epp',
+        epp_container: details[0].params?.epp_container ?? 'epp',
       }),
       onResult: (result) => { setScorerCheck(result); setScorerWarningError(false) },
       onLocalError: () => setScorerWarningError(true),
       onLocalDone: () => {},
       onLiveStatus: () => {},
     })
-  }, [details])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [details, comparisonEndpoint])
 
   const isItemSelected = (runId: string, profile: string) =>
     items.some((item) => item.runId === runId && item.profile === profile)
@@ -356,7 +363,25 @@ export default function Compare() {
     )
   }
 
-  const { comparable, warnings: caveatedProfiles } = comparisonState(
+  // Rerank runs: the document list dominates request cost (one result is
+  // expected per document), so differing recorded lists block rankings;
+  // missing metadata only warns (the script always records the effective
+  // list, so null means stripped metadata).
+  const documentsValues = details.map(documentsOf)
+  const anyRerankRun = documentsValues.some((value) => value !== undefined)
+  const knownDocuments = Array.from(new Set(documentsValues.filter((value): value is string => value != null)))
+  const missingDocuments = documentsValues.filter((value) => value === null).length
+  if (anyRerankRun && knownDocuments.length > 1) {
+    mismatched.push('rerank documents (different document sets)')
+  }
+  if (anyRerankRun && knownDocuments.length <= 1 && missingDocuments > 0) {
+    comparisonWarnings.push(
+      `${missingDocuments} of the selected rerank run${missingDocuments === 1 ? '' : 's'} ` +
+        'have no recorded document list; the workloads may differ between runs.',
+    )
+  }
+
+  const { comparable, warnings: caveatedProfiles, diagnostics: diagnosticProfiles } = comparisonState(
     mismatched, allRuns.map((run) => run.profile), scorerCheck?.profiles,
   )
 
@@ -518,6 +543,26 @@ export default function Compare() {
           </ul>
         </div>
       )}
+      {diagnosticProfiles.size > 0 && (
+        <div className="panel warn-text">
+          <strong>Diagnostic caveat:</strong> {diagnosticProfiles.size} of the compared
+          profile{diagnosticProfiles.size === 1 ? '' : 's'} use{' '}
+          scorer{diagnosticProfiles.size === 1 ? '' : 's'} whose input signal provably cannot
+          exist for this endpoint on current router builds (the request is forwarded unparsed).
+          The highlight below marks the best observed latency — it does not demonstrate that
+          those scorers influenced routing, and a latency difference cannot be attributed to
+          them on this path. Treat the ranking as diagnostic, and evaluate replica selection
+          with a verified signal such as active request count.
+          <ul style={{ margin: '6px 0 0', paddingLeft: 20 }}>
+            {Array.from(diagnosticProfiles.entries()).map(([profile, check]) => (
+              <li key={profile} className="muted">
+                <span className="mono">{profile}</span>: {check.reasons.join(' ')}{' '}
+                <ScorerWarning reasons={check.reasons} details={check.details} detailsOnly />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {suiteRunLabels.length > 0 && (
         <div className="panel warn-text">
@@ -623,7 +668,8 @@ export default function Compare() {
               {repeatedProfiles.length > 0
                 ? '; profiles measured in more than one run are ranked by their mean (shown under the profile name)'
                 : ''}
-              .
+              . The highlight marks the best observed latency for the selected metric; it does
+              not establish which scorer drove the result.
             </>
           ) : (
             <>
