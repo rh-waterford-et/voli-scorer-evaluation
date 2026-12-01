@@ -101,6 +101,8 @@ export default function Compare() {
         ? '/v1/embeddings'
         : first.results?.endpoint?.includes('/v1/audio/speech')
         ? '/v1/audio/speech'
+        : first.results?.endpoint?.endsWith('/v1/completions')
+        ? '/v1/completions'
         : '/v1/chat/completions')
     setScorerCheck(null)
     setScorerWarningError(false)
@@ -129,9 +131,18 @@ export default function Compare() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [details, items],
   )
+  const isCompletionsRun = (detail: RunDetail): boolean =>
+    detail.params?.endpoint === '/v1/completions' ||
+    (detail.results?.endpoint ?? '').endsWith('/v1/completions')
+  // Completions: TTFO equals TTFT (no reasoning split), so it is hidden when
+  // every selected run is a completions run.
+  const allCompletions = details.length > 0 && details.every(isCompletionsRun)
   const metricKeys = useMemo(
-    () => METRIC_ORDER.filter((key) => allRuns.some((run) => (run.metrics?.[key]?.n ?? 0) > 0)),
-    [allRuns],
+    () => METRIC_ORDER.filter(
+      (key) => !(allCompletions && key === 'ttfo_ms') && allRuns.some((run) => (run.metrics?.[key]?.n ?? 0) > 0),
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allRuns, allCompletions],
   )
   const loads = useMemo(
     () => Array.from(new Set(allRuns.map((run) => loadLabel(run)))).sort(),
@@ -321,6 +332,27 @@ export default function Compare() {
       `${unsetLanguages} of the selected transcription run${unsetLanguages === 1 ? '' : 's'} ` +
         `use the model-default language while other${unsetLanguages === 1 ? '' : 's'} set ${knownLanguages[0]}; ` +
         'recognition behavior may differ.',
+    )
+  }
+
+  // Completions runs: the max_tokens cap dominates request cost, so differing
+  // known caps block rankings. Missing metadata only warns — the script always
+  // pins a cap, so null means stripped metadata rather than a server default.
+  const maxTokensOf = (detail: RunDetail): number | null | undefined => {
+    if (!isCompletionsRun(detail)) return undefined
+    return detail.results?.max_tokens ?? detail.params?.max_tokens ?? null
+  }
+  const maxTokensValues = details.map(maxTokensOf)
+  const anyCompletionsRun = maxTokensValues.some((value) => value !== undefined)
+  const knownMaxTokens = Array.from(new Set(maxTokensValues.filter((value): value is number => value != null)))
+  const missingMaxTokens = maxTokensValues.filter((value) => value === null).length
+  if (anyCompletionsRun && knownMaxTokens.length > 1) {
+    mismatched.push(`max_tokens caps (${knownMaxTokens.join(' vs ')})`)
+  }
+  if (anyCompletionsRun && knownMaxTokens.length <= 1 && missingMaxTokens > 0) {
+    comparisonWarnings.push(
+      `${missingMaxTokens} of the selected completion run${missingMaxTokens === 1 ? '' : 's'} ` +
+        'have no recorded max_tokens cap; the caps may differ between runs.',
     )
   }
 

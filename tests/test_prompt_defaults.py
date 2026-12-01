@@ -61,6 +61,13 @@ class PromptDefaultTests(unittest.TestCase):
             metrics.PROMPT_DEFAULTS["/v1/chat/completions"],
             "Say hello and introduce yourself in one sentence.",
         )
+        # Completions reuse the same string for continuity; a raw completion
+        # prompt is not wrapped in messages, so runs across the two endpoints
+        # are not comparable by construction.
+        self.assertEqual(
+            metrics.PROMPT_DEFAULTS["/v1/completions"],
+            "Say hello and introduce yourself in one sentence.",
+        )
 
     def test_cli_generations_default_prompt(self):
         png = make_png()

@@ -60,7 +60,12 @@ def load_profile_scorers():
 PROFILE_SCORERS = load_profile_scorers()
 
 
-ENDPOINTS = ("/v1/chat/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions")
+ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions")
+
+# Output token cap pinned on every /v1/completions request when --max-tokens
+# is omitted. Explicit and recorded, never a silent server default: the cap
+# dominates request cost and the router can read it for output-load accounting.
+COMPLETIONS_MAX_TOKENS = 64
 
 # Default request prompt per endpoint, applied when --prompt is omitted.
 # This map is the single source of truth: the dashboard serves it to the
@@ -69,6 +74,7 @@ ENDPOINTS = ("/v1/chat/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/
 # its prompt is an optional recognition hint and is never defaulted.
 PROMPT_DEFAULTS = {
     "/v1/chat/completions": "Say hello and introduce yourself in one sentence.",
+    "/v1/completions": "Say hello and introduce yourself in one sentence.",
     "/v1/audio/speech": "Say hello and introduce yourself in one sentence.",
     "/v1/embeddings": "Say hello and introduce yourself in one sentence.",
     "/v1/images/generations": "A small red sailboat on calm water at dusk.",
@@ -322,6 +328,19 @@ def print_latency_table(rows):
 
 
 def payload_for(args, prompt, modalities):
+    if args.endpoint == "/v1/completions":
+        # The token cap is explicit on every request: it dominates request
+        # cost, the router can read it for output-load accounting, and a
+        # silent server default would be an unrecorded workload variable.
+        payload = {
+            "model": args.model,
+            "prompt": prompt,
+            "max_tokens": args.max_tokens,
+            "stream": True,
+        }
+        if not args.no_usage:
+            payload["stream_options"] = {"include_usage": True}
+        return payload
     if args.endpoint == "/v1/embeddings":
         return {"model": args.model, "input": prompt, "encoding_format": "float"}
     if args.endpoint == "/v1/images/generations":
@@ -685,6 +704,28 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                         result["audio_times"].append(event_time)
                     elif event_type == "speech.audio.done":
                         saw_done = True
+                    continue
+                if args.endpoint == "/v1/completions":
+                    # Completions chunks carry the delta directly in
+                    # choices[].text. All completion text is visible text, so
+                    # it feeds both accumulators: the missing-modality check
+                    # reads visible times, and TTFO equals TTFT (not shown for
+                    # this endpoint).
+                    text_piece = ""
+                    for choice in event.get("choices") or []:
+                        if not isinstance(choice, dict):
+                            raise RuntimeError("invalid completions choice")
+                        if choice.get("finish_reason") is not None:
+                            saw_finish = True
+                        value = choice.get("text")
+                        if value is not None and not isinstance(value, str):
+                            raise RuntimeError("invalid completions text")
+                        text_piece += value or ""
+                    if text_piece:
+                        result["text_times"].append(event_time)
+                        result["visible_times"].append(event_time)
+                        text_parts.append(text_piece)
+                        visible_parts.append(text_piece)
                     continue
                 modality = event.get("modality")
                 text_piece = ""
@@ -1256,6 +1297,7 @@ def print_run_report(run, args, modalities):
         else "Image edit results" if args.endpoint == "/v1/images/edits"
         else "Image generation results" if args.endpoint == "/v1/images/generations"
         else "Transcription results" if args.endpoint == "/v1/audio/transcriptions"
+        else "Text completion results" if args.endpoint == "/v1/completions"
         else "Streaming results"
     )
     print(f"\n{title}")
@@ -1327,6 +1369,15 @@ def print_run_report(run, args, modalities):
         print_latency_table([
             ("TTFA (first audio event)", samples["ttfa_ms"], "ms"),
             ("Audio chunk gap", samples["audio_gap_ms"], "ms"),
+            ("End-to-end", samples["e2e_ms"], "ms"),
+        ])
+    elif args.endpoint == "/v1/completions":
+        # TTFO equals TTFT for completions (no reasoning split) and is not
+        # displayed; TTFA and audio gaps do not apply to this endpoint.
+        print_latency_table([
+            ("TTFT (first text)", samples["ttft_ms"], "ms"),
+            ("Text TPOT estimate", samples["tpot_estimate_ms"], "ms/token"),
+            ("Text chunk gap (ITL proxy)", samples["text_gap_ms"], "ms"),
             ("End-to-end", samples["e2e_ms"], "ms"),
         ])
     else:
@@ -1417,6 +1468,12 @@ def print_run_report(run, args, modalities):
     elif args.endpoint == "/v1/audio/speech":
         print("  TTFA and audio chunk gaps are client-observed from streamed SSE events.")
         print("  Audio chunk gaps are a streaming proxy, not token-level ITL.")
+    elif args.endpoint == "/v1/completions":
+        print("  Text completions are streaming; TTFT and text chunk gaps are client-observed.")
+        print("  Text chunk gaps approximate ITL; TPOT is an estimate because streamed chunks")
+        print("  may contain multiple tokens (server usage when present, else the optional")
+        print("  --tokenizer, else unavailable). The max_tokens cap is sent with every request")
+        print("  and recorded with the run.")
     else:
         print("  TTFT, TTFO and TTFA are client-observed. Text chunk gaps approximate ITL.")
         print("  Text TPOT is an estimate because streamed chunks may contain multiple tokens.")
@@ -1478,6 +1535,15 @@ def print_suite_report(runs, args, modalities):
             print(
                 f"     E2E p50/p99 {suite_value(run, 'e2e_ms', 'p50')}/{suite_value(run, 'e2e_ms', 'p99')} ms"
             )
+        elif args.endpoint == "/v1/completions":
+            print(
+                f"     TTFT p50/p99 {suite_value(run, 'ttft_ms', 'p50')}/{suite_value(run, 'ttft_ms', 'p99')} ms  |  "
+                f"TPOT~ mean {suite_value(run, 'tpot_estimate_ms', 'mean')} ms/token"
+            )
+            print(
+                f"     Text gap p50/p99 {suite_value(run, 'text_gap_ms', 'p50')}/{suite_value(run, 'text_gap_ms', 'p99')} ms  |  "
+                f"E2E p50/p99 {suite_value(run, 'e2e_ms', 'p50')}/{suite_value(run, 'e2e_ms', 'p99')} ms"
+            )
         else:
             print(
                 f"     TTFT p50/p99 {suite_value(run, 'ttft_ms', 'p50')}/{suite_value(run, 'ttft_ms', 'p99')} ms  |  "
@@ -1516,6 +1582,10 @@ def print_suite_report(runs, args, modalities):
     elif args.endpoint == "/v1/audio/speech":
         print("  TTFA and audio chunk gaps are client-observed from streamed SSE events.")
         print("  Audio chunk gaps are a streaming proxy, not token-level ITL.")
+    elif args.endpoint == "/v1/completions":
+        print("  Text completions are streaming; TTFT and text chunk gaps are client-observed,")
+        print("  and TPOT is an estimate (server usage when present, else the optional")
+        print("  --tokenizer). The max_tokens cap is pinned per run and recorded.")
     else:
         print("  TTFT and TTFA are client-observed; text gaps approximate ITL; TPOT is an estimate.")
     print("  P99 from fewer than 100 valid requests is a rough tail indicator.")
@@ -1550,6 +1620,7 @@ def main():
     parser.add_argument("--language", help="Optional language for /v1/audio/transcriptions (e.g. en); omitted means the model default, often auto-detection.")
     parser.add_argument("--transcription-stream", action="store_true", help="Request streaming transcription output for a complete uploaded audio file.")
     parser.add_argument("--no-usage", action="store_true", help="Omit stream_options.include_usage.")
+    parser.add_argument("--max-tokens", type=int, metavar="N", help="Output token cap for /v1/completions requests (default: 64). Sent with every request and recorded with the run; the router can read it for output-load accounting.")
     parser.add_argument("--iterations", "-n", type=int, default=10, help="Total requests for a single run or default suite run.")
     parser.add_argument("--concurrency", "-c", type=int, default=1, help="Maximum simultaneous requests per run.")
     parser.add_argument("--session-length", type=int, default=0, metavar="N", help="Group requests into sessions of up to N requests (N >= 2); replay each session's token. Requests within a session are sequential; --concurrency limits concurrent sessions. Default: independent requests.")
@@ -1614,6 +1685,14 @@ def main():
         parser.error("--language applies only to /v1/audio/transcriptions runs")
     if args.transcription_stream and args.endpoint != "/v1/audio/transcriptions":
         parser.error("--transcription-stream applies only to /v1/audio/transcriptions runs")
+    if args.max_tokens is not None and args.endpoint != "/v1/completions":
+        parser.error("--max-tokens applies only to /v1/completions runs")
+    if args.max_tokens is not None and args.max_tokens < 1:
+        parser.error("--max-tokens must be a positive integer")
+    if args.endpoint == "/v1/completions" and (args.voice or args.audio_format):
+        parser.error("--voice and --audio-format do not apply to /v1/completions runs")
+    if args.endpoint == "/v1/completions" and args.max_tokens is None:
+        args.max_tokens = COMPLETIONS_MAX_TOKENS
     args.edit_image = load_edit_image(args.image) if args.endpoint == "/v1/images/edits" else None
     args.transcribe_audio = (
         load_transcribe_audio(args.audio) if args.endpoint == "/v1/audio/transcriptions" else None
@@ -1631,6 +1710,8 @@ def main():
         modalities = ["transcription"]
     elif args.endpoint == "/v1/audio/speech":
         modalities = ["audio"]
+    elif args.endpoint == "/v1/completions":
+        modalities = ["text"]
     else:
         modalities = [part.strip() for part in args.modalities.split(",")]
         if not modalities or len(set(modalities)) != len(modalities) or any(
@@ -1647,7 +1728,9 @@ def main():
             parser.error("--prompts-file has no nonempty lines")
 
     tokenizer = None
-    if args.endpoint == "/v1/chat/completions":
+    # Chat runs require the tokenizer for the TPOT estimate; completions runs
+    # accept it as an optional fallback when the server reports no usage.
+    if args.tokenizer and args.endpoint in ("/v1/chat/completions", "/v1/completions"):
         try:
             from transformers import AutoTokenizer
         except ImportError as error:
@@ -1694,6 +1777,17 @@ def main():
                 "language": args.language,
                 "transcription_hints": [prompt for prompt in prompts if prompt],
                 "transcription_stream": args.transcription_stream,
+            })
+        if args.endpoint == "/v1/completions":
+            # Effective prompt sequence and token cap, so imported CLI reports
+            # carry the same workload provenance as dashboard runs and Compare
+            # can check them.
+            payload.update({
+                "model": args.model,
+                "endpoint": endpoint_url(args.url, args.endpoint),
+                "modalities": modalities,
+                "prompts": prompts,
+                "max_tokens": args.max_tokens,
             })
         args.output_json.write_text(json.dumps(payload, indent=2) + "\n")
         print(f"\nSaved detailed JSON: {args.output_json}")

@@ -1,6 +1,6 @@
 {
-  "verified_as_of": "2026-11-23",
-  "note": "Source review on 2026-11-23: llm-d-router v1.0.0 and main at 8f372a856464be9cf6fb009b6b433d43af531ddb; related vLLM-Omni and latency-predictor main. Warnings prompt checks; they do not block comparisons. The dashboard does not verify router versions, signals, backend cache hits or predictor health. Checks use current configuration, not a historical run snapshot.",
+  "verified_as_of": "2026-12-01",
+  "note": "Source review on 2026-11-23: llm-d-router v1.0.0 and main at 8f372a856464be9cf6fb009b6b433d43af531ddb; related vLLM-Omni and latency-predictor main. /v1/completions entries added 2026-12-01 from a source review of main at 3d81f830cbfce467add911fd0e5ab9345c0765bf: the OpenAI parser claims completions (a long-supported path), reading prompt, model, the max_tokens output cap and stream mode, and both the estimate backend (prompt text pseudo-tokens) and the vLLM render backend (including token-ID arrays) tokenize it. Warnings prompt checks; they do not block comparisons. The dashboard does not verify router versions, signals, backend cache hits or predictor health. Checks use current configuration, not a historical run snapshot.",
   "scorers": {
     "latency-scorer": {
       "requirements": [
@@ -64,7 +64,16 @@
         },
         {
           "endpoints": [
+            "/v1/completions"
+          ],
+          "status": "warning",
+          "reason": "Check that the predictor is running, trained and producing predictions for this workload.",
+          "details": "The parser has claimed completions since early releases, reading prompt, max_tokens and stream mode. The estimate backend tokenizes prompt text and the vLLM render backend also renders completions prompts (token-ID arrays included). Verify the deployed token backend, predictor samples, predictions and streamingMode."
+        },
+        {
+          "endpoints": [
             "/v1/chat/completions",
+            "/v1/completions",
             "/v1/audio/speech",
             "/v1/embeddings",
             "/v1/images/generations",
@@ -118,6 +127,14 @@
           "status": "warning",
           "reason": "Check the request token producer and whether the backend actually reuses this cache.",
           "details": "v1.0.0 supplies no transcription input via the default passthrough parser. Main with merged PR #3964 and the estimate backend supplies audio pseudo-tokens and a media hash for approximate matching. This does not establish precise KV-event matching or actual repeated-audio backend cache reuse."
+        },
+        {
+          "endpoints": [
+            "/v1/completions"
+          ],
+          "status": "warning",
+          "reason": "Check the request token producer and whether the backend actually reuses this cache.",
+          "details": "Completions prompts are tokenized by the estimate backend (pseudo-tokens) or rendered by the vLLM backend, which also handles token-ID prompt arrays. Estimate-backed matching is approximate; precise matching needs real request tokens and compatible engine KV events. Verify the deployed producer and actual backend cache reuse."
         }
       ]
     },
@@ -162,6 +179,14 @@
           "status": "warning",
           "reason": "Check the token estimate and endpoint length ranges for this workload.",
           "details": "Main with merged PR #3964 and the estimate backend estimates uploaded audio length; v1.0.0 falls through to passthrough and the checked vLLM render backend does not handle this body. A duration header overrides payload duration; PCM WAV headers can supply duration, while other formats use byte-rate estimates. Verify token rates, caps and endpoint ranges; pseudo-tokens are not exact engine context length."
+        },
+        {
+          "endpoints": [
+            "/v1/completions"
+          ],
+          "status": "warning",
+          "reason": "Check the token estimate and endpoint length ranges for this workload.",
+          "details": "The parser reads the prompt and the max_tokens output cap; the estimate backend tokenizes prompt text and the vLLM render backend also renders completions. Estimate-backed pseudo-tokens are approximate context lengths, not exact model tokens. Verify the deployed producer and endpoint range labels."
         }
       ]
     },
@@ -209,7 +234,16 @@
         },
         {
           "endpoints": [
+            "/v1/completions"
+          ],
+          "status": "warning",
+          "reason": "Input is estimated. Check whether the deployed router and producer support this workload.",
+          "details": "The parser reads the prompt and the max_tokens output cap (the tool pins and records the cap); the estimate backend tokenizes prompt text and the vLLM render backend also renders completions. The effective load signal still depends on the deployed parser, token backend and producer accounting — verify input estimates and overlapping-request scores."
+        },
+        {
+          "endpoints": [
             "/v1/chat/completions",
+            "/v1/completions",
             "/v1/audio/speech",
             "/v1/embeddings",
             "/v1/images/generations",
@@ -263,6 +297,14 @@
           "status": "warning",
           "reason": "Check prefix-match data; without it, requests are treated as cold.",
           "details": "Main with merged PR #3964 and the estimate backend can supply audio-derived approximate prefix data; v1.0.0 defaults to passthrough. Without match data requests are treated as cold, testing LRU spreading. Validate presumed warm and cold cases; an estimated hit does not prove backend audio-cache reuse."
+        },
+        {
+          "endpoints": [
+            "/v1/completions"
+          ],
+          "status": "warning",
+          "reason": "Check prefix-match data; without it, requests are treated as cold.",
+          "details": "Estimate-backed completions matching is approximate; the vLLM render backend supplies real tokens. Without match data all requests are treated as cold and only LRU spreading is tested. Verify the deployed producer and validate presumed warm and cold cases."
         }
       ]
     },
@@ -271,6 +313,7 @@
         {
           "endpoints": [
             "/v1/chat/completions",
+            "/v1/completions",
             "/v1/audio/speech",
             "/v1/images/generations",
             "/v1/embeddings"
@@ -302,6 +345,7 @@
         {
           "endpoints": [
             "/v1/chat/completions",
+            "/v1/completions",
             "/v1/audio/speech",
             "/v1/embeddings",
             "/v1/images/generations",

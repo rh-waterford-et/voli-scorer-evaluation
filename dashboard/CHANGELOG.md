@@ -10,6 +10,7 @@ when reporting issues, include it.
 
 ## Unreleased
 
+- Support streaming `/v1/completions` text-completion runs: TTFT, text chunk gaps, an estimated TPOT (server-reported tokens first, optional local tokenizer as fallback) and end-to-end latency. Every request carries an explicit, recorded `max_tokens` cap (default 64) that dominates request cost and feeds router output-load accounting; Compare blocks rankings for differing caps and warns when the cap is missing from imported reports. The effective prompt sequence and cap are written into CLI output for imported-report comparisons, and the missing-modality check counts completion text as visible text.
 - Prefill per-endpoint default prompts in New Run, served from the benchmark script (single source of truth, `GET /api/defaults`); each endpoint remembers its own prompt, and transcription keeps its optional-hint placeholder, never defaulted.
 
 ## 0.1.16 — 2026-11-23

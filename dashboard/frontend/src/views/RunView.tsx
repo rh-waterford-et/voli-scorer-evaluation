@@ -57,8 +57,11 @@ function RoutingTable({ run }: { run: ScriptRun }) {
   )
 }
 
-function FullMetricsTable({ run, isTranscription }: { run: ScriptRun; isTranscription: boolean }) {
-  const keys = METRIC_ORDER.filter((key) => (run.metrics?.[key]?.n ?? 0) > 0)
+function FullMetricsTable({ run, isTranscription, isCompletions }: { run: ScriptRun; isTranscription: boolean; isCompletions: boolean }) {
+  // Completions: TTFO equals TTFT (no reasoning split), so it is not shown.
+  const keys = METRIC_ORDER.filter(
+    (key) => !(isCompletions && key === 'ttfo_ms') && (run.metrics?.[key]?.n ?? 0) > 0,
+  )
   if (!keys.length) return <div className="muted">No latency samples.</div>
   return (
     <table className="data">
@@ -225,11 +228,11 @@ function RequestsTable({ run, isTranscription }: { run: ScriptRun; isTranscripti
   )
 }
 
-function RunDetailPanel({ run, isTranscription }: { run: ScriptRun; isTranscription: boolean }) {
+function RunDetailPanel({ run, isTranscription, isCompletions }: { run: ScriptRun; isTranscription: boolean; isCompletions: boolean }) {
   return (
     <div className="run-detail">
       <h3>Latency metrics</h3>
-      <FullMetricsTable run={run} isTranscription={isTranscription} />
+      <FullMetricsTable run={run} isTranscription={isTranscription} isCompletions={isCompletions} />
       <h3>Routing</h3>
       <RoutingTable run={run} />
       {run.epp_scores && (
@@ -294,6 +297,8 @@ export default function RunView() {
         ? '/v1/embeddings'
         : detail.results.endpoint?.includes('/v1/audio/speech')
         ? '/v1/audio/speech'
+        : detail.results.endpoint?.endsWith('/v1/completions')
+        ? '/v1/completions'
         : '/v1/chat/completions')
     setCaveatNotes([])
     setScorerWarningError(false)
@@ -354,13 +359,19 @@ export default function RunView() {
   }, [logLines])
 
   const runs = detail?.results?.runs ?? []
+  const isTranscription = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').includes('/v1/audio/transcriptions')
+  // Completions have no reasoning split, so TTFO always equals TTFT; hide the
+  // duplicate column rather than showing it twice.
+  const isCompletions = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/completions')
   const metricKeys = useMemo(
-    () => METRIC_ORDER.filter((key) => runs.some((run) => (run.metrics?.[key]?.n ?? 0) > 0)),
-    [runs],
+    () => METRIC_ORDER.filter(
+      (key) => !(isCompletions && key === 'ttfo_ms') && runs.some((run) => (run.metrics?.[key]?.n ?? 0) > 0),
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runs, isCompletions],
   )
   const hasAudio = runs.some((run) => (run.metrics?.ttfa_ms?.n ?? 0) > 0)
   const hasText = runs.some((run) => (run.metrics?.ttft_ms?.n ?? 0) > 0)
-  const isTranscription = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').includes('/v1/audio/transcriptions')
   const metricLabel = (key: string) => isTranscription && key === 'ttft_ms' ? 'First transcript text' : (METRIC_LABELS[key] ?? key)
 
   useEffect(() => {
@@ -516,6 +527,9 @@ export default function RunView() {
               {' '}· model <code>{detail.results.model ?? '—'}</code>
               {' '}· endpoint <code>{detail.results.endpoint ?? params?.endpoint ?? '—'}</code>
               {' '}· modalities <code>{(detail.results.modalities ?? []).join(',') || '—'}</code>
+              {isCompletions && detail.results.max_tokens != null && (
+                <> · max tokens <code>{detail.results.max_tokens}</code></>
+              )}
               {isTranscription && <> · transcription <code>{(detail.results.transcription_stream ?? params?.transcription_stream) == null ? 'unknown' : (detail.results.transcription_stream ?? params?.transcription_stream) ? 'streaming' : 'batch'}</code></>}
             </>
           )}
@@ -607,7 +621,7 @@ export default function RunView() {
               rows={runs}
               rowKey={(run) => run.run_id}
               initialSortKey="e2e_p50"
-              expand={(run) => <RunDetailPanel run={run} isTranscription={isTranscription} />}
+              expand={(run) => <RunDetailPanel run={run} isTranscription={isTranscription} isCompletions={isCompletions} />}
             />
           </div>
 

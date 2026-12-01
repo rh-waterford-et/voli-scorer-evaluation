@@ -64,6 +64,8 @@ def normalize_output(document) -> Optional[dict]:
             "transcription_hints": document.get("transcription_hints"),
             "language": document.get("language"),
             "transcription_stream": document.get("transcription_stream"),
+            "prompts": document.get("prompts"),
+            "max_tokens": document.get("max_tokens"),
             "runs": document["runs"],
         }
     if "profile" in document and "metrics" in document:
@@ -75,6 +77,8 @@ def normalize_output(document) -> Optional[dict]:
             "transcription_hints": document.get("transcription_hints"),
             "language": document.get("language"),
             "transcription_stream": document.get("transcription_stream"),
+            "prompts": document.get("prompts"),
+            "max_tokens": document.get("max_tokens"),
             "runs": [document],
         }
     return None
@@ -251,6 +255,8 @@ class RunStore:
         """Merge every completed attempt's result file into one document."""
         runs = []
         model = endpoint = image_size = edit_image = transcribe_audio = language = transcription_hints = transcription_stream = None
+        prompts = None
+        max_tokens = None
         modalities: list = []
         for attempt in meta.get("profiles", []):
             relative = attempt.get("result_file")
@@ -276,6 +282,10 @@ class RunStore:
             language = language or normalized.get("language")
             if transcription_stream is None:
                 transcription_stream = normalized.get("transcription_stream")
+            if prompts is None:
+                prompts = normalized.get("prompts")
+            if max_tokens is None:
+                max_tokens = normalized.get("max_tokens")
             modalities = modalities or normalized["modalities"] or []
             runs.extend(normalized["runs"])
         if not runs:
@@ -288,6 +298,7 @@ class RunStore:
         if not modalities:
             modalities = {
                 "/v1/audio/speech": ["audio"],
+                "/v1/completions": ["text"],
                 "/v1/embeddings": ["embedding"],
                 "/v1/images/generations": ["image"],
                 "/v1/images/edits": ["image"],
@@ -301,10 +312,13 @@ class RunStore:
         language = language or params.get("language")
         if transcription_stream is None:
             transcription_stream = params.get("transcription_stream")
+        if max_tokens is None:
+            max_tokens = params.get("max_tokens")
         return {"model": model, "endpoint": endpoint, "modalities": modalities,
                 "image_size": image_size, "edit_image": edit_image,
                 "transcribe_audio": transcribe_audio, "transcription_hints": transcription_hints,
-                "language": language, "transcription_stream": transcription_stream, "runs": runs}
+                "language": language, "transcription_stream": transcription_stream,
+                "prompts": prompts, "max_tokens": max_tokens, "runs": runs}
 
     def ensure_summary(self, meta: dict) -> Optional[dict]:
         summary = meta.get("summary")

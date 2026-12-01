@@ -13,7 +13,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
-ENDPOINTS = ("/v1/chat/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions")
+ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions")
 
 
 class LoadSetting(BaseModel):
@@ -26,7 +26,7 @@ class LoadSetting(BaseModel):
 class RunParams(BaseModel):
     """Benchmark parameters; mirrors the stream_metrics.py flags we expose."""
 
-    endpoint: Literal["/v1/chat/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions"] = "/v1/audio/speech"
+    endpoint: Literal["/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions"] = "/v1/audio/speech"
     model: str = Field(default="qwen3-tts", min_length=1)
     url: str = Field(default="http://10.6.62.51:31670", min_length=1)
     # Required: the caller picks profiles explicitly. "default" is a valid
@@ -42,6 +42,9 @@ class RunParams(BaseModel):
     image_size: Optional[str] = None  # image endpoints; None = server default
     language: Optional[str] = None  # /v1/audio/transcriptions; None = model default
     transcription_stream: bool = False
+    # /v1/completions output token cap; None = the script's pinned default.
+    # Always sent and recorded, never a silent server default.
+    max_tokens: Optional[int] = Field(default=None, ge=1)
     # Server-side path to the uploaded run input file (image edit or
     # transcription audio; set by the backend when a run is created with an
     # upload; not a user-facing form field).
@@ -74,6 +77,8 @@ class RunParams(BaseModel):
     def _check(self):
         if self.transcription_stream and self.endpoint != "/v1/audio/transcriptions":
             raise ValueError("transcription_stream applies only to transcription runs")
+        if self.max_tokens is not None and self.endpoint != "/v1/completions":
+            raise ValueError("max_tokens applies only to /v1/completions runs")
         if self.endpoint == "/v1/chat/completions" and not (self.tokenizer or "").strip():
             raise ValueError("tokenizer is required for /v1/chat/completions runs")
         if self.session_length == 1:
@@ -123,6 +128,14 @@ class RunParams(BaseModel):
         if self.endpoint == "/v1/chat/completions":
             argv += ["--tokenizer", self.tokenizer.strip()]
             argv += ["--modalities", self.modalities]
+            if self.no_usage:
+                argv.append("--no-usage")
+        if self.endpoint == "/v1/completions":
+            # Optional tokenizer (TPOT fallback) and the pinned token cap.
+            if (self.tokenizer or "").strip():
+                argv += ["--tokenizer", self.tokenizer.strip()]
+            if self.max_tokens is not None:
+                argv += ["--max-tokens", str(self.max_tokens)]
             if self.no_usage:
                 argv.append("--no-usage")
         if self.image_size and self.endpoint in ("/v1/images/generations", "/v1/images/edits"):

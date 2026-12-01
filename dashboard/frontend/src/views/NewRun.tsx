@@ -21,6 +21,7 @@ interface Load {
 const MODEL_PLACEHOLDERS = {
   '/v1/audio/speech': 'e.g. qwen3-tts',
   '/v1/chat/completions': 'e.g. qwen3-omni',
+  '/v1/completions': 'e.g. Qwen/Qwen3-8B',
   '/v1/embeddings': 'e.g. qwen3-embedding',
   '/v1/images/generations': 'e.g. flux-2',
   '/v1/images/edits': 'e.g. flux-2',
@@ -64,6 +65,7 @@ export default function NewRun() {
   type RunEndpoint =
     | '/v1/audio/speech'
     | '/v1/chat/completions'
+    | '/v1/completions'
     | '/v1/embeddings'
     | '/v1/images/generations'
     | '/v1/images/edits'
@@ -118,6 +120,11 @@ export default function NewRun() {
 
   const [modalities, setModalities] = useState(draft.modalities ?? 'text,audio')
   const [tokenizer, setTokenizer] = useState(draft.tokenizer ?? '')
+  // /v1/completions output cap; the script applies the same default (64)
+  // when the field is left at its initial value.
+  const [maxTokens, setMaxTokens] = useState(
+    typeof draft.maxTokens === 'number' ? draft.maxTokens : 64,
+  )
   const [voice, setVoice] = useState(draft.voice ?? '')
   const [audioFormat, setAudioFormat] = useState(draft.audioFormat ?? '')
   const [imageSize, setImageSize] = useState(draft.imageSize ?? '')
@@ -240,6 +247,7 @@ export default function NewRun() {
       promptsMulti,
       modalities,
       tokenizer,
+      maxTokens,
       voice,
       audioFormat,
       imageSize,
@@ -256,7 +264,7 @@ export default function NewRun() {
   }, [
     endpoint, model, url, namespace, eppDeployment, eppContainer, series,
     selectedProfiles, loads, promptMode, prompts, promptsMulti, modalities,
-    tokenizer, voice, audioFormat, imageSize, language, transcriptionStream,
+    tokenizer, maxTokens, voice, audioFormat, imageSize, language, transcriptionStream,
     sessionLength, sessionHeader, eppScores, noBackendLookup, gatewayWait,
     eppWait, timeoutSeconds,
   ])
@@ -340,6 +348,11 @@ export default function NewRun() {
       params.tokenizer = tokenizer
       params.modalities = modalities
     }
+    if (endpoint === '/v1/completions') {
+      // Optional tokenizer (TPOT fallback) and the pinned output cap.
+      if (tokenizer.trim()) params.tokenizer = tokenizer.trim()
+      params.max_tokens = maxTokens
+    }
     if ((endpoint === '/v1/images/generations' || endpoint === '/v1/images/edits') && imageSize.trim()) {
       params.image_size = imageSize.trim()
     }
@@ -372,6 +385,9 @@ export default function NewRun() {
     }
     if (endpoint === '/v1/chat/completions' && !tokenizer.trim()) {
       return 'A tokenizer is required for /v1/chat/completions runs.'
+    }
+    if (endpoint === '/v1/completions' && (!Number.isInteger(maxTokens) || maxTokens < 1)) {
+      return 'Max tokens must be a positive whole number for /v1/completions runs.'
     }
     if (endpoint === '/v1/images/edits' && !imageFile) {
       return 'An input image is required for /v1/images/edits runs.'
@@ -422,6 +438,7 @@ export default function NewRun() {
   }
 
   const isChat = endpoint === '/v1/chat/completions'
+  const isCompletions = endpoint === '/v1/completions'
 
   return (
     <div>
@@ -457,7 +474,7 @@ export default function NewRun() {
           <div>
             <label>
               Endpoint
-              <HelpHint text="Choose TTS, chat, text embeddings, image generation, image editing, or audio transcription. Chat requires a tokenizer. Transcription can stream its response; edits and transcriptions need an uploaded file." />
+              <HelpHint text="Choose chat, text completions, TTS, text embeddings, image generation, image editing, or audio transcription. Chat requires a tokenizer; completions accept one optionally. Transcription can stream its response; edits and transcriptions need an uploaded file." />
             </label>
             <select value={endpoint} onChange={(e) => {
               const next = e.target.value as typeof endpoint
@@ -467,6 +484,7 @@ export default function NewRun() {
               setPreview(null)
             }}>
               <option value="/v1/chat/completions">/v1/chat/completions (chat)</option>
+              <option value="/v1/completions">/v1/completions (text completion)</option>
               <option value="/v1/embeddings">/v1/embeddings (text embeddings)</option>
               <option value="/v1/audio/speech">/v1/audio/speech (TTS)</option>
               <option value="/v1/audio/transcriptions">/v1/audio/transcriptions (speech to text)</option>
@@ -650,7 +668,6 @@ export default function NewRun() {
             </select>
           </div>
           {isChat && (
-            <>
               <div>
                 <label>
                   Modalities
@@ -662,15 +679,28 @@ export default function NewRun() {
                   <option value="audio">audio</option>
                 </select>
               </div>
+          )}
+          {(isChat || isCompletions) && (
               <div>
                 <label>
-                  Tokenizer (required)
-                  <HelpHint text="Tokenizer used to count generated tokens for the TPOT estimate. Use the model's own tokenizer, e.g. Qwen/Qwen3-Omni-30B-A3B-Instruct." />
+                  Tokenizer {isChat ? '(required)' : '(optional)'}
+                  <HelpHint text={isChat
+                    ? "Tokenizer used to count generated tokens for the TPOT estimate. Use the model's own tokenizer, e.g. Qwen/Qwen3-Omni-30B-A3B-Instruct."
+                    : "Optional tokenizer for the TPOT estimate. TPOT prefers the server-reported token count from stream usage; the tokenizer is only a fallback, and TPOT is unavailable when neither source provides a count."} />
                 </label>
                 <input type="text" value={tokenizer} onChange={(e) => setTokenizer(e.target.value)}
-                  placeholder="Qwen/Qwen3-Omni-30B-A3B-Instruct" />
+                  placeholder="e.g. Qwen/Qwen3-8B" />
               </div>
-            </>
+          )}
+          {isCompletions && (
+              <div>
+                <label>
+                  Max tokens
+                  <HelpHint text="Output token cap sent with every completions request (default 64). The cap dominates request cost and the router can read it for output-load accounting, so it is always explicit, recorded with the run, and compared across runs." />
+                </label>
+                <input type="number" min={1} step={1} value={maxTokens}
+                  onChange={(e) => setMaxTokens(Number(e.target.value))} />
+              </div>
           )}
           {(endpoint === '/v1/audio/speech' || endpoint === '/v1/chat/completions') && <>
           <div>

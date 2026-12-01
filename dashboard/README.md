@@ -110,7 +110,8 @@ uv pip install --python dashboard/.venv/bin/python -r dashboard/backend/requirem
 
 For `/v1/chat/completions` runs, the benchmark needs a tokenizer, so install
 `transformers` into the same venv (TTS, embeddings, image and transcription
-runs need nothing extra):
+runs need nothing extra; `/v1/completions` runs accept a tokenizer optionally
+as the TPOT fallback):
 
 ```bash
 uv pip install --python dashboard/.venv/bin/python transformers
@@ -134,6 +135,13 @@ optional recognition hints and are never defaulted.
 
 - `/v1/chat/completions` and `/v1/audio/speech` report streaming latency
   metrics where applicable, as well as end-to-end latency.
+- `/v1/completions` sends a streaming text-completion request with an
+  explicit, recorded `max_tokens` cap (default 64) and reports TTFT, text
+  chunk gaps, an estimated TPOT (server usage when present, else the optional
+  tokenizer) and end-to-end latency. The cap dominates request cost and the
+  router can read it for output-load accounting, so Compare blocks rankings
+  for differing caps. Support is model and task dependent — verify the
+  deployed server serves the path before running.
 - `/v1/embeddings` reports the returned vector's dimension and end-to-end
   latency. Embeddings do not stream.
 - `/v1/images/generations` and `/v1/images/edits` request one image and

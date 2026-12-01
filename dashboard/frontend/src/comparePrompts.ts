@@ -15,11 +15,27 @@ export function transcriptionModeState(details: RunDetail[]): { mismatch: boolea
   }
 }
 
+// Comparison key for a prompt sequence. A single prompt is its own key; a
+// sequence is serialized as a JSON array so prompt boundaries and order are
+// preserved — one multiline prompt and two cycled prompts never compare equal.
+function promptKey(prompts: string[]): string {
+  if (prompts.length === 1) return prompts[0].trim() || '(script default)'
+  return JSON.stringify(prompts)
+}
+
 export function promptOf(detail: RunDetail): string | null {
+  // The effective prompt sequence recorded in the results takes precedence
+  // over run parameters: it is what was actually sent, and a dashboard run
+  // and a CLI report that sent the same prompts compare equal. Parameters
+  // are the fallback when no effective sequence was recorded.
+  const recorded = detail.results?.prompts
+  if (Array.isArray(recorded) && recorded.length) return promptKey(recorded)
   if (detail.params) {
     const text = (detail.params.prompts_text ?? '').trim()
-    if (text) return text
-    return (detail.params.prompt ?? '').trim() || (isTranscription(detail) ? '(no hint)' : '(script default)')
+    if (text) return promptKey(text.split('\n').map((line) => line.trim()).filter(Boolean))
+    const single = (detail.params.prompt ?? '').trim()
+    if (single) return single
+    return isTranscription(detail) ? '(no hint)' : '(script default)'
   }
   if (isTranscription(detail) && Array.isArray(detail.results?.transcription_hints)) {
     return detail.results.transcription_hints.join('\n').trim() || '(no hint)'

@@ -152,6 +152,8 @@ export interface RunParams {
   image_size?: string | null
   language?: string | null
   transcription_stream?: boolean | null
+  // /v1/completions output token cap; null = the script's pinned default
+  max_tokens?: number | null
   input_file?: string | null
   input_info?: InputFileInfo | null
   tokenizer?: string | null
@@ -183,6 +185,9 @@ export interface ResultsDoc {
   transcription_hints?: string[] | null
   language?: string | null
   transcription_stream?: boolean | null
+  // /v1/completions workload provenance written by the script
+  prompts?: string[] | null
+  max_tokens?: number | null
   runs: ScriptRun[]
 }
 
