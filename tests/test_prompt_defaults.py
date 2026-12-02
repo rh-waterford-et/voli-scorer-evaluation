@@ -130,6 +130,8 @@ class PromptDefaultTests(unittest.TestCase):
         self.assertEqual(dashboard_app.defaults(), {
             "prompt_defaults": metrics.PROMPT_DEFAULTS,
             "rerank_documents_default": list(metrics.RERANK_DOCUMENTS_DEFAULT),
+            "ocr_prompt_default": metrics.OCR_PROMPT_DEFAULT,
+            "ocr_max_tokens_default": metrics.OCR_MAX_TOKENS,
         })
 
 

@@ -131,12 +131,34 @@ served from the benchmark script (`GET /api/defaults`), so the form always
 shows what the CLI sends with `--prompt` omitted. Transcription prompts are
 optional recognition hints and are never defaulted. Rerank runs additionally
 prefill the script's default documents (three short texts); the prompt is the
-query.
+query. The OCR chat workload has its own default extraction prompt and token
+cap, served the same way, and each workload keeps its own form slot — a
+custom prompt or cap never leaks between the chat and OCR workloads or into
+other endpoints.
 
 ### Endpoint behavior
 
 - `/v1/chat/completions` and `/v1/audio/speech` report streaming latency
   metrics where applicable, as well as end-to-end latency.
+- The OCR **workload** of `/v1/chat/completions` (Chat / OCR in the run form;
+  `--workload ocr` on the CLI) sends one inline base64 image plus an
+  extraction prompt with every request — inline bytes are the only form the
+  router can read dimensions from, and the image part precedes the text part
+  per the model's documented modality ordering. Every request carries an
+  explicit, recorded `max_tokens` cap (default 64, the script's own OCR
+  default) and reports TTFT, TTFO (first visible answer text), text chunk
+  gaps, an estimated TPOT and end-to-end latency. A response with reasoning
+  but no visible answer text fails — a thinking model can consume the cap
+  with reasoning alone, so raise it if that happens. The input image (hash
+  and dimensions) and the workload are recorded and compared: Compare blocks
+  rankings for differing images, caps, or a chat-vs-OCR workload mix. The
+  image-token contribution reaching token-load depends on the deployed token
+  producer (static per-image budget for Gemma 4, dimension-based for Qwen-VL,
+  the model processor's exact tokens under the vLLM render backend) — see
+  the OCR advisory in the scorer caveats and verify the deployed producer on
+  the cluster before attributing a token-load ranking. Validation candidate
+  model: `google/gemma-4-E2B-it` (editable; confirm with a streamed request
+  on the intended serving image).
 - `/v1/completions` sends a streaming text-completion request with an
   explicit, recorded `max_tokens` cap (default 64) and reports TTFT, text
   chunk gaps, an estimated TPOT (server usage when present, else the optional
@@ -181,6 +203,16 @@ query.
   python scripts/stream_metrics.py --endpoint /v1/audio/transcriptions \
     --url http://gateway:8000 --model MODEL --audio clip.wav \
     --transcription-stream --profile PROFILE --run 20x2 --output-json result.json
+  ```
+
+  OCR example (same endpoint, OCR workload — the tokenizer is required like
+  any chat run):
+
+  ```bash
+  python scripts/stream_metrics.py --endpoint /v1/chat/completions \
+    --url http://gateway:8000 --model google/gemma-4-E2B-it \
+    --tokenizer google/gemma-4-E2B-it --workload ocr --image scan.png \
+    --profile PROFILE --run 20x2 --output-json result.json
   ```
 
 ### Frontend dev mode

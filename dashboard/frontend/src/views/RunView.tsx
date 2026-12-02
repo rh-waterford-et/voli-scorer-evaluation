@@ -312,15 +312,21 @@ export default function RunView() {
         : detail.results.endpoint?.endsWith('/v1/rerank')
         ? '/v1/rerank'
         : '/v1/chat/completions')
+    // Chat runs carry workload-conditional caveats: an OCR run must be
+    // checked as OCR, not as the default plain-chat workload.
+    const workload = endpoint === '/v1/chat/completions' &&
+      (detail.results?.workload ?? params?.workload) === 'ocr'
+      ? ('ocr' as const)
+      : undefined
     setCaveatNotes([])
     setScorerWarningError(false)
     return startWarningChecks({
-      local: () => api.builtinProfiles().then((result) => api.localProfileCheck(endpoint, result.profiles)),
+      local: () => api.builtinProfiles().then((result) => api.localProfileCheck(endpoint, result.profiles, workload)),
       live: () => api.profileCheck(endpoint, {
         namespace: params?.namespace ?? 'vllm-omni-validation',
         epp_deployment: params?.epp_deployment ?? 'endpoint-picker-epp',
         epp_container: params?.epp_container ?? 'epp',
-      }),
+      }, workload),
       onResult: (check) => {
         setScorerWarningError(false)
         const seen = new Set<string>()
@@ -376,6 +382,9 @@ export default function RunView() {
   // duplicate column rather than showing it twice.
   const isCompletions = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/completions')
   const isRerank = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/rerank')
+  // A chat run's workload: "ocr" when recorded, otherwise plain chat.
+  const isOcr = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/chat/completions') &&
+    (detail?.results?.workload ?? detail?.params?.workload) === 'ocr'
   const metricKeys = useMemo(
     () => METRIC_ORDER.filter(
       (key) => !(isCompletions && key === 'ttfo_ms') && runs.some((run) => (run.metrics?.[key]?.n ?? 0) > 0),
@@ -540,7 +549,8 @@ export default function RunView() {
               {' '}· model <code>{detail.results.model ?? '—'}</code>
               {' '}· endpoint <code>{detail.results.endpoint ?? params?.endpoint ?? '—'}</code>
               {' '}· modalities <code>{(detail.results.modalities ?? []).join(',') || '—'}</code>
-              {isCompletions && detail.results.max_tokens != null && (
+              {isOcr && <> · workload <code>OCR</code></>}
+              {(isCompletions || isOcr) && detail.results.max_tokens != null && (
                 <> · max tokens <code>{detail.results.max_tokens}</code></>
               )}
               {isRerank && detail.results.rerank_documents != null && (
@@ -560,6 +570,16 @@ export default function RunView() {
               {' '}· input image <code>{detail.results.edit_image.name ?? '—'}</code>
               {' '}({detail.results.edit_image.bytes ?? '—'} B, sha256{' '}
               <code>{(detail.results.edit_image.sha256 ?? '').slice(0, 12) || '—'}</code>)
+            </>
+          )}
+          {detail.results?.ocr_image && (
+            <>
+              {' '}· input image <code>{detail.results.ocr_image.name ?? '—'}</code>
+              {' '}({detail.results.ocr_image.bytes ?? '—'} B
+              {detail.results.ocr_image.dimensions
+                ? `, ${detail.results.ocr_image.dimensions[0]}x${detail.results.ocr_image.dimensions[1]} px`
+                : ''}
+              , sha256 <code>{(detail.results.ocr_image.sha256 ?? '').slice(0, 12) || '—'}</code>)
             </>
           )}
           {detail.results?.transcribe_audio && (

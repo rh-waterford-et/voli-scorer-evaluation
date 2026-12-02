@@ -75,7 +75,8 @@ def _component_present(deployment: Optional[dict], pattern: str) -> bool:
     return False
 
 
-def evaluate_scorer(entry: dict, endpoint: str, deployment: Optional[dict]) -> dict:
+def evaluate_scorer(entry: dict, endpoint: str, deployment: Optional[dict],
+                    workload: Optional[str] = None) -> dict:
     """Curated caveats for one endpoint plus live requirement checks.
 
     A caveat with status "diagnostic" marks a scorer whose input signal
@@ -84,13 +85,21 @@ def evaluate_scorer(entry: dict, endpoint: str, deployment: Optional[dict]) -> d
     labels like warnings — they do not suppress comparisons; they state that
     a latency difference cannot demonstrate the diagnostic scorer's effect
     on this path.
+
+    Chat completions is the only endpoint with workload-conditional caveats;
+    an unspecified workload there means the default plain-chat workload.
     """
+    if endpoint == "/v1/chat/completions" and workload is None:
+        workload = "chat"
     statuses: list[str] = []
     reasons: list[str] = []
     details: list[str] = []
 
     for caveat in entry.get("caveats") or []:
         if not isinstance(caveat, dict) or endpoint not in (caveat.get("endpoints") or []):
+            continue
+        workloads = caveat.get("workloads")
+        if workloads is not None and workload not in workloads:
             continue
         statuses.append("diagnostic" if caveat.get("status") == "diagnostic" else "warning")
         reason = str(caveat.get("reason") or "Check this scorer before interpreting results.")
@@ -125,7 +134,8 @@ def evaluate_scorer(entry: dict, endpoint: str, deployment: Optional[dict]) -> d
     return {"severity": severity, "status": severity, "statuses": statuses, "reasons": reasons, "details": details}
 
 
-def evaluate_types(scorer_types: list[str], endpoint: str, caveats: dict, deployment: Optional[dict]) -> dict:
+def evaluate_types(scorer_types: list[str], endpoint: str, caveats: dict,
+                   deployment: Optional[dict], workload: Optional[str] = None) -> dict:
     """Collect warnings by scorer so mixed profiles identify the affected component.
 
     Severity labels the strongest component concern: diagnostic when any
@@ -139,7 +149,7 @@ def evaluate_types(scorer_types: list[str], endpoint: str, caveats: dict, deploy
         entry = (caveats.get("scorers") or {}).get(scorer_type)
         if not isinstance(entry, dict):
             continue
-        evaluation = evaluate_scorer(entry, endpoint, deployment)
+        evaluation = evaluate_scorer(entry, endpoint, deployment, workload)
         if evaluation["severity"] == "diagnostic":
             any_diagnostic = True
         for reason in evaluation["reasons"]:

@@ -20,7 +20,7 @@ import { useTheme } from '../theme'
 import type { ProfilesCheckResponse, RunDetail, ScriptRun } from '../types'
 import { comparisonState } from '../comparisonPolicy'
 import { METRIC_LABELS, METRIC_ORDER, fmtMs, loadLabel } from '../format'
-import { isTranscription, promptOf, transcriptionModeState, documentsOf } from '../comparePrompts'
+import { isTranscription, promptOf, transcriptionModeState, documentsOf, isOcrChat, chatWorkloadState, ocrImageHashOf } from '../comparePrompts'
 
 type Stat = 'mean' | 'p50' | 'p99'
 
@@ -110,15 +110,21 @@ export default function Compare() {
   useEffect(() => {
     if (!details.length || !comparisonEndpoint) return
     const endpoint = comparisonEndpoint
+    // Chat completions has workload-conditional caveats; the first run's
+    // workload selects them (a chat-vs-OCR mix is flagged by the confounder
+    // check below).
+    const workload = comparisonEndpoint === '/v1/chat/completions'
+      ? (isOcrChat(details[0]) ? 'ocr' : 'chat')
+      : undefined
     setScorerCheck(null)
     setScorerWarningError(false)
     return startWarningChecks({
-      local: () => api.builtinProfiles().then((result) => api.localProfileCheck(endpoint, result.profiles)),
+      local: () => api.builtinProfiles().then((result) => api.localProfileCheck(endpoint, result.profiles, workload)),
       live: () => api.profileCheck(endpoint, {
         namespace: details[0].params?.namespace ?? 'vllm-omni-validation',
         epp_deployment: details[0].params?.epp_deployment ?? 'endpoint-picker-epp',
         epp_container: details[0].params?.epp_container ?? 'epp',
-      }),
+      }, workload),
       onResult: (result) => { setScorerCheck(result); setScorerWarningError(false) },
       onLocalError: () => setScorerWarningError(true),
       onLocalDone: () => {},
@@ -342,24 +348,50 @@ export default function Compare() {
     )
   }
 
-  // Completions runs: the max_tokens cap dominates request cost, so differing
-  // known caps block rankings. Missing metadata only warns — the script always
-  // pins a cap, so null means stripped metadata rather than a server default.
+  // Completions and OCR runs: the max_tokens cap dominates request cost, so
+  // differing known caps block rankings. Missing metadata only warns — the
+  // script always pins a cap, so null means stripped metadata rather than a
+  // server default.
   const maxTokensOf = (detail: RunDetail): number | null | undefined => {
-    if (!isCompletionsRun(detail)) return undefined
+    if (!isCompletionsRun(detail) && !isOcrChat(detail)) return undefined
     return detail.results?.max_tokens ?? detail.params?.max_tokens ?? null
   }
   const maxTokensValues = details.map(maxTokensOf)
-  const anyCompletionsRun = maxTokensValues.some((value) => value !== undefined)
+  const anyCappedRun = maxTokensValues.some((value) => value !== undefined)
   const knownMaxTokens = Array.from(new Set(maxTokensValues.filter((value): value is number => value != null)))
   const missingMaxTokens = maxTokensValues.filter((value) => value === null).length
-  if (anyCompletionsRun && knownMaxTokens.length > 1) {
+  if (anyCappedRun && knownMaxTokens.length > 1) {
     mismatched.push(`max_tokens caps (${knownMaxTokens.join(' vs ')})`)
   }
-  if (anyCompletionsRun && knownMaxTokens.length <= 1 && missingMaxTokens > 0) {
+  if (anyCappedRun && knownMaxTokens.length <= 1 && missingMaxTokens > 0) {
     comparisonWarnings.push(
-      `${missingMaxTokens} of the selected completion run${missingMaxTokens === 1 ? '' : 's'} ` +
+      `${missingMaxTokens} of the selected completion or OCR run${missingMaxTokens === 1 ? '' : 's'} ` +
         'have no recorded max_tokens cap; the caps may differ between runs.',
+    )
+  }
+
+  // Chat runs: mixing the plain and OCR workloads compares different
+  // benchmark inputs (a text prompt versus an inline image plus an
+  // extraction prompt), so the comparison is not equivalent.
+  const workloadState = chatWorkloadState(details)
+  if (workloadState.mismatch) {
+    mismatched.push('chat workloads (chat vs OCR)')
+  }
+
+  // OCR runs: the inline input image dominates request cost; differing
+  // recorded images block rankings, missing hashes only warn (the script
+  // always records the image, so null means stripped metadata).
+  const ocrHashes = details.map(ocrImageHashOf)
+  const anyOcrRun = ocrHashes.some((value) => value !== undefined)
+  const knownOcrHashes = Array.from(new Set(ocrHashes.filter((value): value is string => value != null)))
+  const missingOcrHashes = ocrHashes.filter((value) => value === null).length
+  if (anyOcrRun && knownOcrHashes.length > 1) {
+    mismatched.push('input images (different OCR inputs)')
+  }
+  if (anyOcrRun && knownOcrHashes.length <= 1 && missingOcrHashes > 0) {
+    comparisonWarnings.push(
+      `${missingOcrHashes} of the selected OCR run${missingOcrHashes === 1 ? '' : 's'} ` +
+        'have no recorded input-image hash; the inputs may differ between runs.',
     )
   }
 

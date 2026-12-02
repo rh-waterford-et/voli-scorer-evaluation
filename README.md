@@ -136,10 +136,10 @@ npm install
 npm run build
 ```
 
-For `/v1/chat/completions` runs, the benchmark needs a tokenizer, so install
-`transformers` into the same venv (TTS, embeddings, rerank, image and
-transcription runs need nothing extra; `/v1/completions` runs accept a
-tokenizer optionally as the TPOT fallback):
+For `/v1/chat/completions` runs (including the OCR workload), the benchmark
+needs a tokenizer, so install `transformers` into the same venv (TTS,
+embeddings, rerank, image and transcription runs need nothing extra;
+`/v1/completions` runs accept a tokenizer optionally as the TPOT fallback):
 
 ```bash
 dashboard/.venv/bin/pip install transformers

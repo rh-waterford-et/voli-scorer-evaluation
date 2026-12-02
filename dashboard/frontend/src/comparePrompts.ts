@@ -23,6 +23,43 @@ function promptKey(prompts: string[]): string {
   return JSON.stringify(prompts)
 }
 
+// Chat-completions runs. The endpoint appears both as the run parameter and
+// as the recorded results endpoint (a full URL for imported reports).
+export function isChatRun(detail: RunDetail): boolean {
+  return detail.params?.endpoint === '/v1/chat/completions' ||
+    (detail.results?.endpoint ?? '').endsWith('/v1/chat/completions')
+}
+
+// A chat run's workload: "ocr" when recorded, otherwise the default plain
+// chat workload — older runs and pre-OCR CLI reports carry no field.
+export function chatWorkload(detail: RunDetail): 'chat' | 'ocr' {
+  return detail.results?.workload === 'ocr' || detail.params?.workload === 'ocr' ? 'ocr' : 'chat'
+}
+
+export function isOcrChat(detail: RunDetail): boolean {
+  return isChatRun(detail) && chatWorkload(detail) === 'ocr'
+}
+
+// Chat runs mix the plain and OCR workloads: different benchmark inputs
+// (text prompt vs inline image plus extraction prompt), so the comparison
+// is not equivalent.
+export function chatWorkloadState(details: RunDetail[]): { mismatch: boolean } {
+  const workloads = details.filter(isChatRun).map(chatWorkload)
+  return { mismatch: workloads.includes('chat') && workloads.includes('ocr') }
+}
+
+// OCR runs: the inline input image dominates request cost. Hash comes from
+// the saved results (works for imported reports) or the run params; null =
+// missing metadata, undefined = not an OCR run.
+export function ocrImageHashOf(detail: RunDetail): string | null | undefined {
+  if (!isOcrChat(detail)) return undefined
+  return (
+    detail.results?.ocr_image?.sha256 ??
+    detail.params?.input_info?.sha256 ??
+    null
+  )
+}
+
 // Rerank runs: the ordered document list is the cost-dominating workload
 // input. Serialized as a JSON array so boundaries and order are preserved;
 // null means the run is a rerank run whose document metadata is missing.

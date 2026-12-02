@@ -47,6 +47,20 @@ class SeriesRequest(BaseModel):
 class LocalProfileCheckRequest(BaseModel):
     endpoint: str
     profiles: dict[str, list[str]]
+    # Chat-completions workload ("chat" or "ocr"); None means the default
+    # plain chat workload.
+    workload: Optional[str] = None
+
+
+def _checked_workload(endpoint: str, workload: Optional[str]) -> Optional[str]:
+    """Validate a workload filter; only chat completions has workloads."""
+    if workload is None:
+        return None
+    if workload not in ("chat", "ocr"):
+        raise HTTPException(status_code=400, detail="workload must be chat or ocr")
+    if endpoint != "/v1/chat/completions":
+        raise HTTPException(status_code=400, detail="workload applies only to /v1/chat/completions runs")
+    return workload
 
 
 # -- health --------------------------------------------------------------------
@@ -88,14 +102,17 @@ def profiles_check(
     namespace: str = "vllm-omni-validation",
     epp_deployment: str = "endpoint-picker-epp",
     epp_container: str = "epp",
+    workload: Optional[str] = None,
 ):
-    """Scorer operability per profile: curated caveats (endpoint-conditional)
-    plus live requirement checks against the EPP Deployment.
+    """Scorer operability per profile: curated caveats (endpoint- and
+    workload-conditional) plus live requirement checks against the EPP
+    Deployment.
 
     Profiles are resolved from the script map and, when cluster access is
     available, the live ConfigMap (live takes precedence). Without cluster
     access, prerequisite checks are reported as warnings.
     """
+    workload = _checked_workload(endpoint, workload)
     caveats = caveats_module.load_caveats()
 
     profile_types: dict[str, list[str]] = {}
@@ -122,7 +139,7 @@ def profiles_check(
         cluster_error = str(error.detail)
 
     profiles = {
-        name: caveats_module.evaluate_types(types, endpoint, caveats, deployment)
+        name: caveats_module.evaluate_types(types, endpoint, caveats, deployment, workload)
         for name, types in profile_types.items()
     }
 
@@ -142,6 +159,7 @@ def profiles_check(
         "cluster_access": cluster_access,
         "cluster_error": cluster_error,
         "endpoint": endpoint,
+        "workload": workload,
         "profiles": profiles,
         "scorers": scorer_entries,
     }
@@ -150,18 +168,20 @@ def profiles_check(
 @app.post("/api/profiles/check-local")
 def profiles_check_local(request: LocalProfileCheckRequest):
     """Immediately check the displayed profiles without querying the cluster."""
+    workload = _checked_workload(request.endpoint, request.workload)
     caveats = caveats_module.load_caveats()
     profiles = {}
     for name, descriptions in request.profiles.items():
         types = []
         for description in descriptions:
             types.extend(caveats_module.scorer_types_from_description(description))
-        profiles[name] = caveats_module.evaluate_types(types, request.endpoint, caveats, None)
+        profiles[name] = caveats_module.evaluate_types(types, request.endpoint, caveats, None, workload)
     return {
         "verified_as_of": caveats.get("verified_as_of"),
         "cluster_access": "not_checked",
         "cluster_error": None,
         "endpoint": request.endpoint,
+        "workload": workload,
         "profiles": profiles,
         "scorers": {},
     }
@@ -297,10 +317,10 @@ async def create_run(request: Request):
 
     Accepts the usual JSON body, or multipart/form-data with a "params"
     field (the same JSON as a string) plus a "file" upload for
-    /v1/images/edits (image) and /v1/audio/transcriptions (audio) runs.
-    The uploaded file is stored inside the run directory, so deleting the
-    run removes it; its hash and metadata are kept in the run params and
-    results for comparison checks.
+    /v1/images/edits (image), /v1/audio/transcriptions (audio), and OCR
+    chat-completions (image) runs. The uploaded file is stored inside the
+    run directory, so deleting the run removes it; its hash and metadata
+    are kept in the run params and results for comparison checks.
     """
     upload_data = None
     upload_name = None
@@ -347,8 +367,20 @@ async def create_run(request: Request):
         path, info = store.save_run_input(run_id, upload_data, upload_name or "input-audio")
         params.input_file = str(path)
         params.input_info = info
+    elif params.endpoint == "/v1/chat/completions" and params.workload == "ocr":
+        if upload_data is None:
+            raise HTTPException(status_code=400, detail="OCR chat runs require an uploaded image")
+        from stream_metrics import inspect_edit_image
+
+        try:
+            inspect_edit_image(upload_data, upload_name or "input-image")
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        path, info = store.save_run_input(run_id, upload_data, upload_name or "input-image")
+        params.input_file = str(path)
+        params.input_info = info
     elif upload_data is not None:
-        raise HTTPException(status_code=400, detail="file upload is only valid for image-edit and transcription runs")
+        raise HTTPException(status_code=400, detail="file upload is only valid for image-edit, OCR chat, and transcription runs")
     run = manager.create(body.name, params, run_id=run_id, series=body.series)
     return {"id": run.run_id}
 
@@ -360,11 +392,15 @@ def defaults():
     Single source of truth: the values the benchmark script itself applies,
     served so the run form can prefill exactly what the CLI would send.
     """
-    from stream_metrics import PROMPT_DEFAULTS, RERANK_DOCUMENTS_DEFAULT
+    from stream_metrics import (
+        OCR_MAX_TOKENS, OCR_PROMPT_DEFAULT, PROMPT_DEFAULTS, RERANK_DOCUMENTS_DEFAULT,
+    )
 
     return {
         "prompt_defaults": PROMPT_DEFAULTS,
         "rerank_documents_default": list(RERANK_DOCUMENTS_DEFAULT),
+        "ocr_prompt_default": OCR_PROMPT_DEFAULT,
+        "ocr_max_tokens_default": OCR_MAX_TOKENS,
     }
 
 

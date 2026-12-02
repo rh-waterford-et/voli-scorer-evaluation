@@ -110,20 +110,30 @@ export default function NewRun() {
   // on one endpoint never leaks into another, and defaults prefill per
   // endpoint on first visit. The derived bindings below keep the rest of
   // the component reading `prompt` / `promptsText` for the current endpoint.
+  // The OCR chat workload owns its own slot on the same endpoint, so its
+  // extraction prompt never leaks into (or from) the plain chat workload or
+  // any other endpoint.
+  const OCR_SLOT = '/v1/chat/completions:ocr'
   const [prompts, setPrompts] = useState<Record<string, string>>(draft.prompts ?? {})
   const [promptsMulti, setPromptsMulti] = useState<Record<string, string>>(draft.promptsMulti ?? {})
   const [promptDefaults, setPromptDefaults] = useState<Record<string, string>>({})
   const [documentDefaults, setDocumentDefaults] = useState<string[] | null>(null)
+  const [ocrPromptDefault, setOcrPromptDefault] = useState<string | null>(null)
+  const [ocrMaxTokensDefault, setOcrMaxTokensDefault] = useState<number | null>(null)
   // Rerank documents, one per nonempty line. Prefilled with the script's
   // default set once it loads; empty falls back to that default.
   const [documentsText, setDocumentsText] = useState(draft.documentsText ?? '')
   const [documentsPrefilled, setDocumentsPrefilled] = useState(false)
-  const prompt = prompts[endpoint] ?? ''
-  const promptsText = promptsMulti[endpoint] ?? ''
+  const [chatWorkload, setChatWorkload] = useState<'chat' | 'ocr'>(
+    draft.chatWorkload === 'ocr' ? 'ocr' : 'chat',
+  )
+  const promptSlot = endpoint === '/v1/chat/completions' && chatWorkload === 'ocr' ? OCR_SLOT : endpoint
+  const prompt = prompts[promptSlot] ?? ''
+  const promptsText = promptsMulti[promptSlot] ?? ''
   const setPrompt = (value: string) =>
-    setPrompts((previous) => ({ ...previous, [endpoint]: value }))
+    setPrompts((previous) => ({ ...previous, [promptSlot]: value }))
   const setPromptsText = (value: string) =>
-    setPromptsMulti((previous) => ({ ...previous, [endpoint]: value }))
+    setPromptsMulti((previous) => ({ ...previous, [promptSlot]: value }))
 
   const [modalities, setModalities] = useState(draft.modalities ?? 'text,audio')
   const [tokenizer, setTokenizer] = useState(draft.tokenizer ?? '')
@@ -132,6 +142,12 @@ export default function NewRun() {
   const [maxTokens, setMaxTokens] = useState(
     typeof draft.maxTokens === 'number' ? draft.maxTokens : 64,
   )
+  // OCR chat output cap; a separate state so it never silently changes the
+  // completions cap (and vice versa) when switching endpoints or workloads.
+  const [ocrMaxTokens, setOcrMaxTokens] = useState(
+    typeof draft.ocrMaxTokens === 'number' ? draft.ocrMaxTokens : 64,
+  )
+  const [ocrImageFile, setOcrImageFile] = useState<File | null>(null)
   const [voice, setVoice] = useState(draft.voice ?? '')
   const [audioFormat, setAudioFormat] = useState(draft.audioFormat ?? '')
   const [imageSize, setImageSize] = useState(draft.imageSize ?? '')
@@ -181,13 +197,18 @@ export default function NewRun() {
 
   // Per-endpoint default prompts, served from the benchmark script (single
   // source of truth): the prefilled field always matches what the CLI would
-  // send with --prompt omitted.
+  // send with --prompt omitted. The OCR workload's default prompt and token
+  // cap come from the same source.
   useEffect(() => {
     api
       .defaults()
       .then((result) => {
         setPromptDefaults(result.prompt_defaults)
         setDocumentDefaults(result.rerank_documents_default ?? [])
+        setOcrPromptDefault(result.ocr_prompt_default ?? null)
+        setOcrMaxTokensDefault(
+          typeof result.ocr_max_tokens_default === 'number' ? result.ocr_max_tokens_default : null,
+        )
       })
       .catch(() => setPromptDefaults({}))
   }, [])
@@ -204,15 +225,25 @@ export default function NewRun() {
   // Prefill the endpoint's default prompt the first time that endpoint is
   // visited (after the defaults map loads). Each endpoint keeps its own
   // value afterwards — default or custom — and transcription stays empty
-  // (optional hint, never defaulted).
+  // (optional hint, never defaulted). The OCR workload slot prefills from
+  // the OCR default instead, and keeps its own value afterwards.
   useEffect(() => {
-    if (!Object.keys(promptDefaults).length) return
+    if (promptSlot === OCR_SLOT ? ocrPromptDefault === null : !Object.keys(promptDefaults).length) return
+    const fallback = promptSlot === OCR_SLOT ? ocrPromptDefault! : (promptDefaults[endpoint] ?? '')
     setPrompts((previous) =>
-      previous[endpoint] === undefined
-        ? { ...previous, [endpoint]: promptDefaults[endpoint] ?? '' }
+      previous[promptSlot] === undefined
+        ? { ...previous, [promptSlot]: fallback }
         : previous,
     )
-  }, [endpoint, promptDefaults])
+  }, [promptSlot, endpoint, promptDefaults, ocrPromptDefault])
+
+  // Adopt the script's OCR token cap once it loads, unless a draft already
+  // carries a value (single source of truth, like the document prefill).
+  useEffect(() => {
+    if (ocrMaxTokensDefault != null && typeof draft.ocrMaxTokens !== 'number') {
+      setOcrMaxTokens(ocrMaxTokensDefault)
+    }
+  }, [ocrMaxTokensDefault])
 
   // Deep link from the Builder: /new?profile=<name> preselects that profile.
   useEffect(() => {
@@ -232,21 +263,22 @@ export default function NewRun() {
     }
     setCheckingWarnings(true)
     const canCheckLive = !!(namespace.trim() && eppDeployment.trim() && eppContainer.trim())
+    const workload = endpoint === '/v1/chat/completions' ? chatWorkload : undefined
     return startWarningChecks({
-      local: () => api.localProfileCheck(endpoint, profileInfos),
+      local: () => api.localProfileCheck(endpoint, profileInfos, workload),
       live: canCheckLive
         ? () => api.profileCheck(endpoint, {
           namespace,
           epp_deployment: eppDeployment,
           epp_container: eppContainer,
-        })
+        }, workload)
         : undefined,
       onResult: (result) => { setChecks(result); setWarningError(null) },
       onLocalError: () => setWarningError('Could not load scorer warnings. Retry by reloading the dashboard.'),
       onLocalDone: () => setCheckingWarnings(false),
       onLiveStatus: setLiveCheck,
     })
-  }, [endpoint, namespace, eppDeployment, eppContainer, profileInfos])
+  }, [endpoint, chatWorkload, namespace, eppDeployment, eppContainer, profileInfos])
 
   // Persist the durable form state so switching views (or reloading) keeps
   // the setup. The run name, uploaded files and API key stay ephemeral.
@@ -267,6 +299,8 @@ export default function NewRun() {
       modalities,
       tokenizer,
       maxTokens,
+      ocrMaxTokens,
+      chatWorkload,
       documentsText,
       voice,
       audioFormat,
@@ -284,7 +318,7 @@ export default function NewRun() {
   }, [
     endpoint, model, url, namespace, eppDeployment, eppContainer, series,
     selectedProfiles, loads, promptMode, prompts, promptsMulti, modalities,
-    tokenizer, maxTokens, documentsText, voice, audioFormat, imageSize, language, transcriptionStream,
+    tokenizer, maxTokens, ocrMaxTokens, chatWorkload, documentsText, voice, audioFormat, imageSize, language, transcriptionStream,
     sessionLength, sessionHeader, eppScores, noBackendLookup, gatewayWait,
     eppWait, timeoutSeconds,
   ])
@@ -364,9 +398,16 @@ export default function NewRun() {
       epp_wait: eppWait,
       timeout: timeoutSeconds,
     }
+    const isOcr = endpoint === '/v1/chat/completions' && chatWorkload === 'ocr'
     if (endpoint === '/v1/chat/completions') {
       params.tokenizer = tokenizer
-      params.modalities = modalities
+      params.workload = chatWorkload
+      if (isOcr) {
+        // Text output only; the cap is always explicit and recorded.
+        params.max_tokens = ocrMaxTokens
+      } else {
+        params.modalities = modalities
+      }
     }
     if (endpoint === '/v1/completions') {
       // Optional tokenizer (TPOT fallback) and the pinned output cap.
@@ -383,8 +424,10 @@ export default function NewRun() {
       params.language = language.trim()
     }
     if (endpoint === '/v1/audio/transcriptions') params.transcription_stream = transcriptionStream
-    if ((endpoint === '/v1/audio/speech' || endpoint === '/v1/chat/completions') && voice.trim()) params.voice = voice.trim()
-    if ((endpoint === '/v1/audio/speech' || endpoint === '/v1/chat/completions') && audioFormat.trim()) params.audio_format = audioFormat.trim()
+    if (endpoint === '/v1/audio/speech' && voice.trim()) params.voice = voice.trim()
+    if (endpoint === '/v1/audio/speech' && audioFormat.trim()) params.audio_format = audioFormat.trim()
+    if (endpoint === '/v1/chat/completions' && !isOcr && voice.trim()) params.voice = voice.trim()
+    if (endpoint === '/v1/chat/completions' && !isOcr && audioFormat.trim()) params.audio_format = audioFormat.trim()
     if (sessionLength >= 2) {
       params.session_length = sessionLength
       params.session_header = sessionHeader
@@ -411,6 +454,12 @@ export default function NewRun() {
     }
     if (endpoint === '/v1/completions' && (!Number.isInteger(maxTokens) || maxTokens < 1)) {
       return 'Max tokens must be a positive whole number for /v1/completions runs.'
+    }
+    if (endpoint === '/v1/chat/completions' && chatWorkload === 'ocr') {
+      if (!ocrImageFile) return 'An input image is required for OCR runs.'
+      if (!Number.isInteger(ocrMaxTokens) || ocrMaxTokens < 1) {
+        return 'Max tokens must be a positive whole number for OCR runs.'
+      }
     }
     if (endpoint === '/v1/images/edits' && !imageFile) {
       return 'An input image is required for /v1/images/edits runs.'
@@ -451,7 +500,10 @@ export default function NewRun() {
     try {
       const result = await api.createRun(
         { name: name || null, series: series.trim() || null, params: buildParams() },
-        endpoint === '/v1/images/edits' ? imageFile : endpoint === '/v1/audio/transcriptions' ? audioFile : null,
+        endpoint === '/v1/images/edits' ? imageFile
+          : endpoint === '/v1/audio/transcriptions' ? audioFile
+          : (endpoint === '/v1/chat/completions' && chatWorkload === 'ocr') ? ocrImageFile
+          : null,
       )
       navigate(`/runs/${result.id}`)
     } catch (cause) {
@@ -463,6 +515,7 @@ export default function NewRun() {
   const isChat = endpoint === '/v1/chat/completions'
   const isCompletions = endpoint === '/v1/completions'
   const isRerank = endpoint === '/v1/rerank'
+  const isOcr = isChat && chatWorkload === 'ocr'
 
   return (
     <div>
@@ -498,16 +551,17 @@ export default function NewRun() {
           <div>
             <label>
               Endpoint
-              <HelpHint text="Choose chat, text completions, TTS, text embeddings, rerank, image generation, image editing, or audio transcription. Chat requires a tokenizer; completions accept one optionally. Transcription can stream its response; edits and transcriptions need an uploaded file." />
+              <HelpHint text="Choose chat, text completions, TTS, text embeddings, rerank, image generation, image editing, or audio transcription. Chat has two workloads (plain chat and OCR — one inline image per request) and requires a tokenizer; completions accept one optionally. Transcription can stream its response; edits, transcriptions and OCR need an uploaded file." />
             </label>
             <select value={endpoint} onChange={(e) => {
               const next = e.target.value as typeof endpoint
               setEndpoint(next)
               if (next !== '/v1/images/edits') setImageFile(null)
               if (next !== '/v1/audio/transcriptions') setAudioFile(null)
+              if (next !== '/v1/chat/completions') setOcrImageFile(null)
               setPreview(null)
             }}>
-              <option value="/v1/chat/completions">/v1/chat/completions (chat)</option>
+              <option value="/v1/chat/completions">/v1/chat/completions (chat/ocr)</option>
               <option value="/v1/completions">/v1/completions (text completion)</option>
               <option value="/v1/embeddings">/v1/embeddings (text embeddings)</option>
               <option value="/v1/rerank">/v1/rerank (rerank)</option>
@@ -528,7 +582,7 @@ export default function NewRun() {
               <HelpHint text="Model name sent in each API request. Enter the exact name served by the Gateway; the placeholder is only an example." />
             </label>
             <input type="text" value={model} onChange={(e) => setModel(e.target.value)}
-              placeholder={MODEL_PLACEHOLDERS[endpoint]} />
+              placeholder={isOcr ? 'e.g. google/gemma-4-E2B-it' : MODEL_PLACEHOLDERS[endpoint]} />
           </div>
           <div>
             <label>
@@ -693,6 +747,24 @@ export default function NewRun() {
             </select>
           </div>
           {isChat && (
+            <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+              <legend style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', marginBottom: 4 }}>
+                Chat workload
+                <HelpHint text="Plain chat sends a text prompt. OCR sends one inline image plus an extraction prompt with every request — the image is embedded in the request body (inline bytes are the only form the router can read dimensions from). Both use the same endpoint; the workload is recorded and compared across runs." />
+              </legend>
+              <div style={{ display: 'flex', gap: 20 }}>
+                <label className="check">
+                  <input type="radio" name="chat-workload" checked={chatWorkload === 'chat'} onChange={() => setChatWorkload('chat')} />
+                  Chat
+                </label>
+                <label className="check">
+                  <input type="radio" name="chat-workload" checked={chatWorkload === 'ocr'} onChange={() => setChatWorkload('ocr')} />
+                  OCR
+                </label>
+              </div>
+            </fieldset>
+          )}
+          {isChat && !isOcr && (
               <div>
                 <label>
                   Modalities
@@ -727,7 +799,34 @@ export default function NewRun() {
                   onChange={(e) => setMaxTokens(Number(e.target.value))} />
               </div>
           )}
-          {(endpoint === '/v1/audio/speech' || endpoint === '/v1/chat/completions') && <>
+          {isOcr && (
+              <div>
+                <label>
+                  Max tokens
+                  <HelpHint text="Output token cap sent with every OCR request (default 64, the script's own OCR default). The cap dominates request cost and the router can read it for output-load accounting, so it is always explicit, recorded with the run, and compared across runs. A thinking model can consume the cap with reasoning alone, which fails the run — raise it if that happens." />
+                </label>
+                <input type="number" min={1} step={1} value={ocrMaxTokens}
+                  onChange={(e) => setOcrMaxTokens(Number(e.target.value))} />
+              </div>
+          )}
+          {isOcr && (
+          <div>
+            <label>
+              Input image (required)
+              <HelpHint text="The image to extract text from, embedded inline in every request. Stored with the run; its hash and dimensions are recorded so comparisons detect different inputs. Checked by header only — completeness is not verified. Reusing one image across requests may create warm-cache effects on the server." />
+            </label>
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={(e) => setOcrImageFile(e.target.files?.[0] ?? null)} />
+            {/* The picker remounts when the workload toggles; the retained
+                file is still what the run would submit, so show it. */}
+            {ocrImageFile && (
+              <p className="muted" style={{ margin: '6px 0 0' }}>
+                Selected: {ocrImageFile.name} ({ocrImageFile.size} B) — kept while this workload is selected.
+              </p>
+            )}
+          </div>
+          )}
+          {(endpoint === '/v1/audio/speech' || (isChat && !isOcr)) && <>
           <div>
             <label>
               Voice (optional)
@@ -812,7 +911,9 @@ export default function NewRun() {
             </label>
             <input type="text" style={{ width: '100%' }} value={prompt} onChange={(e) => setPrompt(e.target.value)}
               placeholder={
-                promptDefaults[endpoint] ??
+                promptSlot === OCR_SLOT
+                  ? (ocrPromptDefault ?? 'Extract all text from this image.')
+                  : promptDefaults[endpoint] ??
                 (endpoint === '/v1/audio/transcriptions'
                   ? 'optional recognition hint'
                   : 'Say hello and introduce yourself in one sentence.')
@@ -913,7 +1014,7 @@ export default function NewRun() {
         {preview && (
           <div>
             <h2>Command preview</h2>
-            {endpoint === '/v1/images/edits' && (
+            {(endpoint === '/v1/images/edits' || isOcr) && (
               <p>YOUR_IMAGE_PATH is a placeholder. The uploaded image is stored when the run starts.</p>
             )}
             {preview.map((argv, index) => (

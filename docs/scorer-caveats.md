@@ -42,6 +42,31 @@ so it cannot establish a pre-routing signal. Parser support (PR #1361) is
 closed unmerged; 3.7 reranker body-based routing is planned at the Praxis
 gateway, not EPP.
 
+OCR chat-workload entries were added on December 2, 2026 from the llm-d
+multimodal token-estimation documentation and the Gemma 4 model card. OCR is
+a **workload** of `/v1/chat/completions` (one inline image plus an
+extraction prompt per request), not a separate endpoint, and its caveats are
+workload-conditional: they appear only when the run form or comparison
+selects the OCR workload. The image-bearing request's per-image token
+contribution depends on the configured EPP token producer: a matched static
+estimate charges a fixed configured amount per image (Gemma 4 budgets
+70/140/280/560/1120, default 280) regardless of resolution; a dynamic
+estimate derives it from decoded dimensions (shipped defaults calibrated for
+Qwen-VL patch geometry); the vLLM render backend supplies the model
+processor's exact tokens and placeholders rather than an estimate. Image
+identity does not by itself change the token-load score, and resolution
+changes it only under the dynamic estimate. Approximate prefix matching can
+match different images whose placeholder token spans are identical —
+including with render-supplied tokens — while precise prefix-cache routing
+keys on media content hashes, so whether image identity affects cache
+affinity depends on the deployed cache producer. These are advisories
+pointing at deployment validation: the dashboard deliberately does not read
+the token-producer configuration — a blanket warning would misfire for
+supported models like Qwen-VL, and the current ConfigMap says nothing about
+how a saved run was routed. Verify the deployed EPP token producer and its
+image-token contribution on the cluster before attributing an OCR
+token-load ranking.
+
 Token-load accounting now carries a warning: output estimation defaults
 off, input load can be released at first response, and prefix-match data can
 discount input even without a prefix scorer in the selected profile. New main

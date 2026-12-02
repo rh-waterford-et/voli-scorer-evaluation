@@ -64,6 +64,8 @@ def normalize_output(document) -> Optional[dict]:
             "transcription_hints": document.get("transcription_hints"),
             "language": document.get("language"),
             "transcription_stream": document.get("transcription_stream"),
+            "workload": document.get("workload"),
+            "ocr_image": document.get("ocr_image"),
             "prompts": document.get("prompts"),
             "max_tokens": document.get("max_tokens"),
             "rerank_documents": document.get("rerank_documents"),
@@ -78,6 +80,8 @@ def normalize_output(document) -> Optional[dict]:
             "transcription_hints": document.get("transcription_hints"),
             "language": document.get("language"),
             "transcription_stream": document.get("transcription_stream"),
+            "workload": document.get("workload"),
+            "ocr_image": document.get("ocr_image"),
             "prompts": document.get("prompts"),
             "max_tokens": document.get("max_tokens"),
             "rerank_documents": document.get("rerank_documents"),
@@ -266,6 +270,8 @@ class RunStore:
         """Merge every completed attempt's result file into one document."""
         runs = []
         model = endpoint = image_size = edit_image = transcribe_audio = language = transcription_hints = transcription_stream = None
+        workload = None
+        ocr_image = None
         prompts = None
         max_tokens = None
         rerank_documents = None
@@ -294,6 +300,8 @@ class RunStore:
             language = language or normalized.get("language")
             if transcription_stream is None:
                 transcription_stream = normalized.get("transcription_stream")
+            workload = workload or normalized.get("workload")
+            ocr_image = ocr_image or normalized.get("ocr_image")
             if prompts is None:
                 prompts = normalized.get("prompts")
             if max_tokens is None:
@@ -323,6 +331,9 @@ class RunStore:
             edit_image = edit_image or params.get("input_info")
         elif params.get("endpoint") == "/v1/audio/transcriptions":
             transcribe_audio = transcribe_audio or params.get("input_info")
+        elif params.get("endpoint") == "/v1/chat/completions" and params.get("workload") == "ocr":
+            workload = workload or params.get("workload")
+            ocr_image = ocr_image or params.get("input_info")
         language = language or params.get("language")
         if transcription_stream is None:
             transcription_stream = params.get("transcription_stream")
@@ -332,6 +343,7 @@ class RunStore:
                 "image_size": image_size, "edit_image": edit_image,
                 "transcribe_audio": transcribe_audio, "transcription_hints": transcription_hints,
                 "language": language, "transcription_stream": transcription_stream,
+                "workload": workload, "ocr_image": ocr_image,
                 "prompts": prompts, "max_tokens": max_tokens,
                 "rerank_documents": rerank_documents, "runs": runs}
 

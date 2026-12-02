@@ -50,7 +50,12 @@ async function postJSON<T>(url: string, body: unknown): Promise<T> {
 
 export const api = {
   runs: () => getJSON<RunMeta[]>('/api/runs'),
-  defaults: () => getJSON<{ prompt_defaults: Record<string, string>; rerank_documents_default: string[] }>('/api/defaults'),
+  defaults: () => getJSON<{
+    prompt_defaults: Record<string, string>
+    rerank_documents_default: string[]
+    ocr_prompt_default: string
+    ocr_max_tokens_default: number
+  }>('/api/defaults'),
   seriesList: () => getJSON<{ series: string[] }>('/api/series'),
   setSeries: (id: string, series: string | null) =>
     postJSON<{ id: string; series: string | null }>(
@@ -98,10 +103,11 @@ export const api = {
 
   builtinProfiles: () => getJSON<ProfileListResponse>('/api/profiles'),
 
-  localProfileCheck: (endpoint: string, profiles: ProfileInfo[]) =>
+  localProfileCheck: (endpoint: string, profiles: ProfileInfo[], workload?: 'chat' | 'ocr') =>
     postJSON<ProfilesCheckResponse>('/api/profiles/check-local', {
       endpoint,
       profiles: Object.fromEntries(profiles.map((profile) => [profile.name, profile.scorers.map((scorer) => scorer.type)])),
+      ...(workload ? { workload } : {}),
     }),
 
   refreshProfiles: (query: { namespace: string; epp_deployment: string; epp_container: string }) =>
@@ -110,8 +116,9 @@ export const api = {
   profileCheck: (
     endpoint: string,
     query: { namespace: string; epp_deployment: string; epp_container: string },
+    workload?: 'chat' | 'ocr',
   ) => {
-    const params = new URLSearchParams({ endpoint, ...query })
+    const params = new URLSearchParams({ endpoint, ...query, ...(workload ? { workload } : {}) })
     return getJSON<ProfilesCheckResponse>(`/api/profiles/check?${params.toString()}`)
   },
 

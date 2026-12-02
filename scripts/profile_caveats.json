@@ -1,6 +1,6 @@
 {
-  "verified_as_of": "2026-12-01",
-  "note": "Source review on 2026-11-23: llm-d-router v1.0.0 and main at 8f372a856464be9cf6fb009b6b433d43af531ddb; related vLLM-Omni and latency-predictor main. /v1/completions entries added 2026-12-01 from a source review of main at 3d81f830cbfce467add911fd0e5ab9345c0765bf: the OpenAI parser claims completions (a long-supported path), reading prompt, model, the max_tokens output cap and stream mode, and both the estimate backend (prompt text pseudo-tokens) and the vLLM render backend (including token-ID arrays) tokenize it. /v1/rerank entries added the same day from the same review: the OpenAI parser does not claim any rerank path, so the default parser list forwards rerank requests through passthrough-parser without interpretation. Only token-load-scorer carries status diagnostic for this endpoint — the workload's query and document sizes provably cannot influence it, so a rerank token-load ranking cannot be attributed to that scorer. The other request-derived scorers carry warnings: their specific claims (predictions, cache affinity, fit) are unsupported on the passthrough path, but they either fall back to a composite, degrade to spreading, or have no effect — a profile-level result can still be useful when another scorer or fallback influenced the pick. Diagnostics are advisory labels like warnings — they never suppress comparisons; they state that a latency difference cannot demonstrate the diagnostic scorer's effect on this path. The dashboard does not verify router versions, signals, backend cache hits or predictor health. Checks use current configuration, not a historical run snapshot.",
+  "verified_as_of": "2026-12-02",
+  "note": "Source review on 2026-11-23: llm-d-router v1.0.0 and main at 8f372a856464be9cf6fb009b6b433d43af531ddb; related vLLM-Omni and latency-predictor main. /v1/completions entries added 2026-12-01 from a source review of main at 3d81f830cbfce467add911fd0e5ab9345c0765bf: the OpenAI parser claims completions (a long-supported path), reading prompt, model, the max_tokens output cap and stream mode, and both the estimate backend (prompt text pseudo-tokens) and the vLLM render backend (including token-ID arrays) tokenize it. /v1/rerank entries added the same day from the same review: the OpenAI parser does not claim any rerank path, so the default parser list forwards rerank requests through passthrough-parser without interpretation. Only token-load-scorer carries status diagnostic for this endpoint — the workload's query and document sizes provably cannot influence it, so a rerank token-load ranking cannot be attributed to that scorer. The other request-derived scorers carry warnings: their specific claims (predictions, cache affinity, fit) are unsupported on the passthrough path, but they either fall back to a composite, degrade to spreading, or have no effect — a profile-level result can still be useful when another scorer or fallback influenced the pick. Diagnostics are advisory labels like warnings — they never suppress comparisons; they state that a latency difference cannot demonstrate the diagnostic scorer's effect on this path. OCR chat-workload entries added 2026-12-02 from the llm-d multimodal token-estimation documentation and the Gemma 4 model card: image-bearing chat requests carry per-image placeholder tokens from the EPP token producer (static fixed budget for Gemma 4, dynamic dimension-based for Qwen-VL, the model processor's exact tokens under the vLLM render backend), and approximate prefix matching can match different images with identical placeholder spans while precise routing keys on media content hashes. These entries are workload-conditional (workloads: ocr) and advisory; the deployed token-producer regime and image-token contribution are deployment-validation items, not dashboard checks. The dashboard does not verify router versions, signals, backend cache hits or predictor health. Checks use current configuration, not a historical run snapshot.",
   "scorers": {
     "latency-scorer": {
       "requirements": [
@@ -151,6 +151,17 @@
           "status": "warning",
           "reason": "No prefix-match data on current router builds: rerank requests are forwarded unparsed.",
           "details": "The OpenAI parser does not claim /v1/rerank; the default parser list forwards it through passthrough-parser, so no request tokens or prefix data exist for this workload and this scorer cannot distinguish replicas by cache affinity — expect tied scores rather than a cache signal. An explicit parser list without passthrough-parser rejects rerank requests outright. Parser support (PR #1361) is closed unmerged."
+        },
+        {
+          "endpoints": [
+            "/v1/chat/completions"
+          ],
+          "workloads": [
+            "ocr"
+          ],
+          "status": "warning",
+          "reason": "Image identity participates in cache affinity only through the deployed cache producer's matching.",
+          "details": "Approximate prefix-cache matching folds each image into the prefix hashes weighted by its estimated tokens and can match different images whose placeholder token spans are identical — including when a render backend supplies the tokens. Precise prefix-cache routing instead derives block keys from media content hashes, so image identity discriminates there. Whether image identity changes this scorer's signal therefore depends on the deployed cache producer, which the dashboard does not verify. Compare blocks runs with differing image sets as different benchmark inputs."
         }
       ]
     },
@@ -285,6 +296,17 @@
           "status": "warning",
           "reason": "Input load may stop being counted after the first response. Check the output-estimation setting.",
           "details": "Verify inflight-load-producer accounting, not only tokenization. With addEstimatedOutputTokens=false (default), input load is released at the first response-body signal, or earlier on a compatible configured KV event, so ongoing generation may no longer contribute token load. Prefix-match data can discount input even without a prefix scorer in the selected profile. Output estimates are optional heuristics; non-text cost weighting in PR #2967 remains unmerged at the review commit."
+        },
+        {
+          "endpoints": [
+            "/v1/chat/completions"
+          ],
+          "workloads": [
+            "ocr"
+          ],
+          "status": "warning",
+          "reason": "The image-token contribution depends on the configured token producer. Verify it before interpreting token-load differences.",
+          "details": "On image-bearing chat requests the per-image token contribution comes from the EPP token producer: a matched static estimate charges a fixed configured amount per image (Gemma 4 budgets: 70, 140, 280, 560 or 1120 per image, 280 the default) regardless of resolution; a dynamic estimate derives it from decoded dimensions (shipped defaults are calibrated for Qwen-VL patch geometry); the vLLM render backend supplies the model processor's exact tokens and placeholders rather than an estimate. Image identity does not by itself change the token-load score, and image resolution changes it only under the dynamic estimate. The dashboard does not verify which regime the deployment uses — confirm the deployed EPP configuration and its image-token contribution on the cluster before attributing an OCR token-load ranking."
         }
       ]
     },
@@ -352,7 +374,6 @@
       "caveats": [
         {
           "endpoints": [
-            "/v1/chat/completions",
             "/v1/completions",
             "/v1/audio/speech",
             "/v1/images/generations",
@@ -361,6 +382,28 @@
           "status": "warning",
           "reason": "This workload has no input media, so this scorer will not influence routing.",
           "details": "This tool sends text input for this endpoint, with no input media for multimodal encoder-cache reuse."
+        },
+        {
+          "endpoints": [
+            "/v1/chat/completions"
+          ],
+          "workloads": [
+            "chat"
+          ],
+          "status": "warning",
+          "reason": "This workload has no input media, so this scorer will not influence routing.",
+          "details": "The plain chat workload sends text input only, with no input media for multimodal encoder-cache reuse. OCR chat runs carry an inline image and are checked separately."
+        },
+        {
+          "endpoints": [
+            "/v1/chat/completions"
+          ],
+          "workloads": [
+            "ocr"
+          ],
+          "status": "warning",
+          "reason": "Input media is present; whether this scorer engages depends on the deployed cache producer.",
+          "details": "OCR sends one inline image with every request, so the no-input-media case of the plain chat workload does not apply. Multimodal encoder-cache reuse depends on the deployed cache producer and media-hash plumbing, which the dashboard does not verify. Reusing one image across requests may warm the encoder cache; verify overlapping-request scores on the cluster."
         },
         {
           "endpoints": [

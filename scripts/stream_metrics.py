@@ -83,6 +83,17 @@ PROMPT_DEFAULTS = {
     "/v1/rerank": "What is the capital of France?",
 }
 
+# OCR chat workload: output token cap pinned on every request when
+# --max-tokens is omitted. A named constant separate from the completions
+# default so the two can evolve independently; like that cap it is explicit
+# and recorded, never a silent server default.
+OCR_MAX_TOKENS = 64
+
+# Default extraction prompt for the OCR chat workload, applied when
+# --prompt is omitted and served to the dashboard (GET /api/defaults), so
+# the prefilled form value always matches what the CLI would send.
+OCR_PROMPT_DEFAULT = "Extract all text from this image."
+
 # Default rerank documents, applied when --documents-file is omitted and
 # served to the dashboard (GET /api/defaults). Three short texts keep smoke
 # tests cheap; use --documents-file with a larger fixed corpus for live
@@ -381,6 +392,30 @@ def payload_for(args, prompt, modalities):
             "stream_format": "sse",
             "response_format": args.audio_format or "pcm",
         }
+
+    if args.endpoint == "/v1/chat/completions" and getattr(args, "workload", None) == "ocr":
+        # One inline image per request. Inline bytes are the only form the
+        # router can read dimensions from (remote URLs are not fetched and
+        # fall back to its configured default resolution). The image part
+        # precedes the text part, matching the model's documented modality
+        # ordering, and the cap is explicit on every request like completions.
+        mime = IMAGE_CONTENT_TYPES.get(args.ocr_image["format"], "application/octet-stream")
+        encoded = base64.b64encode(args.ocr_image["data"]).decode("ascii")
+        payload = {
+            "model": args.model,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}},
+                    {"type": "text", "text": prompt},
+                ],
+            }],
+            "max_tokens": args.max_tokens,
+            "stream": True,
+        }
+        if not args.no_usage:
+            payload["stream_options"] = {"include_usage": True}
+        return payload
 
     payload = {
         "model": args.model,
@@ -826,6 +861,14 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
             raise RuntimeError("stream closed without a complete stream marker ([DONE])")
         if not (result["text_times"] or result["audio_times"]):
             raise RuntimeError("stream completed without text or audio data")
+        if getattr(args, "workload", None) == "ocr" and not "".join(visible_parts).strip():
+            # An OCR answer is visible text. Reasoning alone — e.g. a
+            # thinking model whose max_tokens cap is consumed by reasoning —
+            # is not a usable response and must not become a latency sample.
+            raise RuntimeError(
+                "stream completed without visible answer text (reasoning only; "
+                "the max_tokens cap may be consumed by reasoning)"
+            )
         result["status"] = "ok"
     except urllib.error.HTTPError as error:
         with error:
@@ -1369,6 +1412,7 @@ def print_run_report(run, args, modalities):
         else "Transcription results" if args.endpoint == "/v1/audio/transcriptions"
         else "Rerank results" if args.endpoint == "/v1/rerank"
         else "Text completion results" if args.endpoint == "/v1/completions"
+        else "OCR results" if args.endpoint == "/v1/chat/completions" and args.workload == "ocr"
         else "Streaming results"
     )
     print(f"\n{title}")
@@ -1378,6 +1422,15 @@ def print_run_report(run, args, modalities):
     print(f"  EPP profile:  {run['profile']}")
     print(f"  Scorer:       {run['scorer']}")
     print(f"  Output:       {', '.join(modalities)}")
+    if args.endpoint == "/v1/chat/completions" and args.workload == "ocr":
+        ocr_image = public_edit_image(args.ocr_image) or {}
+        dimensions = ocr_image.get("dimensions")
+        describe = f"{ocr_image.get('format')}, {ocr_image.get('bytes')} bytes"
+        if dimensions:
+            describe += f", {dimensions[0]}x{dimensions[1]} px"
+        print("  Workload:     OCR (inline image + extraction prompt)")
+        print(f"  Input image:  {ocr_image.get('name')} ({describe}, sha256 {ocr_image.get('sha256', '')[:12]}…)")
+        print(f"  Max tokens:   {args.max_tokens}")
     if args.endpoint == "/v1/images/edits":
         edit_image = public_edit_image(args.edit_image) or {}
         dimensions = edit_image.get("dimensions")
@@ -1555,6 +1608,14 @@ def print_run_report(run, args, modalities):
         print("  may contain multiple tokens (server usage when present, else the optional")
         print("  --tokenizer, else unavailable). The max_tokens cap is sent with every request")
         print("  and recorded with the run.")
+    elif args.endpoint == "/v1/chat/completions" and args.workload == "ocr":
+        print("  OCR is a chat-completions workload: one inline image plus an extraction")
+        print("  prompt per request. TTFT and TTFO are client-observed; TTFO marks the first")
+        print("  visible answer text, and a response with reasoning but no visible answer")
+        print("  fails. TPOT is an estimate (server usage when present, else the optional")
+        print("  --tokenizer). The max_tokens cap is sent with every request and recorded.")
+        print("  All requests reuse the same input image; server-side caching of that input")
+        print("  may warm up across requests.")
     else:
         print("  TTFT, TTFO and TTFA are client-observed. Text chunk gaps approximate ITL.")
         print("  Text TPOT is an estimate because streamed chunks may contain multiple tokens.")
@@ -1591,6 +1652,8 @@ def print_suite_report(runs, args, modalities):
     print(f"  Model:     {args.model}")
     print(f"  Endpoint:  {endpoint_url(args.url, args.endpoint)}")
     print(f"  Output:    {', '.join(modalities)}")
+    if args.endpoint == "/v1/chat/completions" and args.workload == "ocr":
+        print("  Workload:  OCR (inline image + extraction prompt)")
     print(f"  Runs:      {len(runs)} across {len(set(r['profile'] for r in runs))} profiles")
     for number, run in enumerate(runs, 1):
         print(f"\n  {number}. {run['profile']}  [{run['scorer']}]")
@@ -1671,6 +1734,11 @@ def print_suite_report(runs, args, modalities):
         print("  Text completions are streaming; TTFT and text chunk gaps are client-observed,")
         print("  and TPOT is an estimate (server usage when present, else the optional")
         print("  --tokenizer). The max_tokens cap is pinned per run and recorded.")
+    elif args.endpoint == "/v1/chat/completions" and args.workload == "ocr":
+        print("  OCR is a chat-completions workload: one inline image plus an extraction")
+        print("  prompt per request; a response with reasoning but no visible answer fails.")
+        print("  The max_tokens cap is pinned per run and recorded. All requests reuse the")
+        print("  same input image; server-side caching may warm up across requests.")
     else:
         print("  TTFT and TTFA are client-observed; text gaps approximate ITL; TPOT is an estimate.")
     print("  P99 from fewer than 100 valid requests is a rough tail indicator.")
@@ -1697,16 +1765,17 @@ def main():
     parser.add_argument("--prompt", help="Request prompt; a sensible default per endpoint is applied when omitted. For /v1/audio/transcriptions the prompt is an optional recognition hint and is never defaulted.")
     parser.add_argument("--prompts-file", type=Path, help="One prompt per nonempty line; cycles through them.")
     parser.add_argument("--documents-file", type=Path, help="Rerank documents, one per nonempty line (default: three short built-in documents). Sent with every request; the effective list is recorded with the run. Use a larger fixed corpus for live scorer comparisons.")
-    parser.add_argument("--modalities", default="text,audio", help="Chat-completions output: text, audio, or text,audio.")
+    parser.add_argument("--workload", choices=("chat", "ocr"), default="chat", help="Chat-completions workload: plain chat, or OCR — one inline image plus an extraction prompt per request. Applies only to /v1/chat/completions.")
+    parser.add_argument("--modalities", default=None, help="Chat-completions output: text, audio, or text,audio (default). Applies to the plain chat workload only; OCR requests text output.")
     parser.add_argument("--voice", help="Optional audio voice passed to the API.")
     parser.add_argument("--audio-format", help="Optional audio format passed to the API.")
     parser.add_argument("--size", help="Optional image size for image endpoints (e.g. 1024x1024). Omitted means the server default, which may vary between servers.")
-    parser.add_argument("--image", type=Path, help="Path to the input image for /v1/images/edits (required for that endpoint). The same image is sent with every request.")
+    parser.add_argument("--image", type=Path, help="Path to the input image for /v1/images/edits and OCR chat runs (required for both). The same image is sent with every request.")
     parser.add_argument("--audio", type=Path, help="Path to the input audio file for /v1/audio/transcriptions (required for that endpoint). The same audio is sent with every request.")
     parser.add_argument("--language", help="Optional language for /v1/audio/transcriptions (e.g. en); omitted means the model default, often auto-detection.")
     parser.add_argument("--transcription-stream", action="store_true", help="Request streaming transcription output for a complete uploaded audio file.")
     parser.add_argument("--no-usage", action="store_true", help="Omit stream_options.include_usage.")
-    parser.add_argument("--max-tokens", type=int, metavar="N", help="Output token cap for /v1/completions requests (default: 64). Sent with every request and recorded with the run; the router can read it for output-load accounting.")
+    parser.add_argument("--max-tokens", type=int, metavar="N", help="Output token cap for /v1/completions and OCR chat requests (default: 64 for both). Sent with every request and recorded with the run; the router can read it for output-load accounting.")
     parser.add_argument("--iterations", "-n", type=int, default=10, help="Total requests for a single run or default suite run.")
     parser.add_argument("--concurrency", "-c", type=int, default=1, help="Maximum simultaneous requests per run.")
     parser.add_argument("--session-length", type=int, default=0, metavar="N", help="Group requests into sessions of up to N requests (N >= 2); replay each session's token. Requests within a session are sequential; --concurrency limits concurrent sessions. Default: independent requests.")
@@ -1757,12 +1826,17 @@ def main():
     if args.profile is not None and (not args.profile.strip() or "\r" in args.profile or "\n" in args.profile):
         parser.error("--profile must be a nonempty profile name without line breaks")
     plan, suite_mode = suite_plan(args, parser)
+    if args.workload != "chat" and args.endpoint != "/v1/chat/completions":
+        parser.error("--workload applies only to /v1/chat/completions runs")
+    ocr_chat = args.endpoint == "/v1/chat/completions" and args.workload == "ocr"
     if args.size and args.endpoint not in IMAGE_ENDPOINTS:
         parser.error("--size applies only to image-generation and image-edit runs")
-    if args.image and args.endpoint != "/v1/images/edits":
-        parser.error("--image applies only to /v1/images/edits runs")
+    if args.image and args.endpoint != "/v1/images/edits" and not ocr_chat:
+        parser.error("--image applies only to /v1/images/edits and OCR chat runs")
     if args.endpoint == "/v1/images/edits" and not args.image:
         parser.error("--image is required for /v1/images/edits runs")
+    if ocr_chat and not args.image:
+        parser.error("--image is required for OCR chat runs")
     if args.audio and args.endpoint != "/v1/audio/transcriptions":
         parser.error("--audio applies only to /v1/audio/transcriptions runs")
     if args.endpoint == "/v1/audio/transcriptions" and not args.audio:
@@ -1773,23 +1847,28 @@ def main():
         parser.error("--transcription-stream applies only to /v1/audio/transcriptions runs")
     if args.documents_file and args.endpoint != "/v1/rerank":
         parser.error("--documents-file applies only to /v1/rerank runs")
-    if args.max_tokens is not None and args.endpoint != "/v1/completions":
-        parser.error("--max-tokens applies only to /v1/completions runs")
+    if args.max_tokens is not None and args.endpoint != "/v1/completions" and not ocr_chat:
+        parser.error("--max-tokens applies only to /v1/completions and OCR chat runs")
     if args.max_tokens is not None and args.max_tokens < 1:
         parser.error("--max-tokens must be a positive integer")
     if args.endpoint == "/v1/completions" and (args.voice or args.audio_format):
         parser.error("--voice and --audio-format do not apply to /v1/completions runs")
+    if ocr_chat and (args.voice or args.audio_format or args.modalities is not None):
+        parser.error("--voice, --audio-format and --modalities apply to the plain chat workload only")
     if args.endpoint == "/v1/completions" and args.max_tokens is None:
         args.max_tokens = COMPLETIONS_MAX_TOKENS
+    if ocr_chat and args.max_tokens is None:
+        args.max_tokens = OCR_MAX_TOKENS
     args.edit_image = load_edit_image(args.image) if args.endpoint == "/v1/images/edits" else None
+    args.ocr_image = load_edit_image(args.image) if ocr_chat else None
     args.transcribe_audio = (
         load_transcribe_audio(args.audio) if args.endpoint == "/v1/audio/transcriptions" else None
     )
     # The endpoint's default prompt applies when none was given, except for
     # transcription, where a prompt is an optional recognition hint that is
-    # never defaulted.
+    # never defaulted. The OCR workload has its own extraction default.
     if args.prompt is None:
-        args.prompt = PROMPT_DEFAULTS.get(args.endpoint)
+        args.prompt = OCR_PROMPT_DEFAULT if ocr_chat else PROMPT_DEFAULTS.get(args.endpoint)
     if args.endpoint == "/v1/embeddings":
         modalities = ["embedding"]
     elif args.endpoint in IMAGE_ENDPOINTS:
@@ -1802,8 +1881,12 @@ def main():
         modalities = ["text"]
     elif args.endpoint == "/v1/rerank":
         modalities = ["rerank"]
+    elif ocr_chat:
+        # The OCR workload requests text output only; --modalities is
+        # rejected for it above.
+        modalities = ["text"]
     else:
-        modalities = [part.strip() for part in args.modalities.split(",")]
+        modalities = [part.strip() for part in (args.modalities or "text,audio").split(",")]
         if not modalities or len(set(modalities)) != len(modalities) or any(
             part not in {"text", "audio"} for part in modalities
         ):
@@ -1905,6 +1988,19 @@ def main():
                 "modalities": modalities,
                 "prompts": prompts,
                 "rerank_documents": args.rerank_documents,
+            })
+        if ocr_chat:
+            # OCR workload provenance: workload, input image, effective prompt
+            # sequence and token cap, so imported CLI reports carry the same
+            # metadata as dashboard runs and Compare can check them.
+            payload.update({
+                "model": args.model,
+                "endpoint": endpoint_url(args.url, args.endpoint),
+                "modalities": modalities,
+                "workload": "ocr",
+                "ocr_image": public_edit_image(args.ocr_image),
+                "prompts": prompts,
+                "max_tokens": args.max_tokens,
             })
         args.output_json.write_text(json.dumps(payload, indent=2) + "\n")
         print(f"\nSaved detailed JSON: {args.output_json}")

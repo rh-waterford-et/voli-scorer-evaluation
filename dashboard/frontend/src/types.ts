@@ -149,6 +149,9 @@ export interface RunParams {
   prompts_text?: string | null
   // Rerank documents, one per nonempty line; empty = the script's default set
   documents_text?: string | null
+  // Chat-completions workload: "chat" (default) or "ocr" (one inline image
+  // plus an extraction prompt per request)
+  workload?: 'chat' | 'ocr' | null
   modalities?: string
   voice?: string | null
   audio_format?: string | null
@@ -193,6 +196,10 @@ export interface ResultsDoc {
   max_tokens?: number | null
   // /v1/rerank workload provenance written by the script
   rerank_documents?: string[] | null
+  // OCR chat-workload provenance written by the script; a missing workload
+  // on a chat run means the plain chat workload
+  workload?: string | null
+  ocr_image?: InputFileInfo | null
   runs: ScriptRun[]
 }
 
@@ -274,6 +281,7 @@ export interface ProfilesCheckResponse {
   cluster_access: 'ok' | 'unavailable' | 'not_checked'
   cluster_error: string | null
   endpoint: string
+  workload?: string | null
   profiles: Record<string, ProfileCheck>
   scorers: Record<string, ScorerCheck>
 }

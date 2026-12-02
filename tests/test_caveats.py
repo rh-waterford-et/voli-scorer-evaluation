@@ -67,6 +67,59 @@ class CaveatTests(unittest.TestCase):
         self.assertEqual(len(result['reasons']), 1)
         self.assertEqual(len(result['details']), 2)
 
+
+class WorkloadCaveatTests(unittest.TestCase):
+    """Chat-completions caveats can be conditional on the chat workload."""
+
+    def setUp(self):
+        self.data = caveats.load_caveats()
+
+    def test_ocr_advisories_appear_only_for_the_ocr_workload(self):
+        for workload, expected in (('ocr', True), ('chat', False), (None, False)):
+            with self.subTest(workload=workload):
+                result = caveats.evaluate_types(
+                    ['token-load-scorer'], '/v1/chat/completions', self.data, None, workload,
+                )
+                self.assertEqual(
+                    any('token producer' in reason for reason in result['reasons']),
+                    expected,
+                )
+                # An unspecified workload on chat means the default plain
+                # chat workload, so it behaves exactly like 'chat'.
+                if workload is None:
+                    chat = caveats.evaluate_types(
+                        ['token-load-scorer'], '/v1/chat/completions', self.data, None, 'chat',
+                    )
+                    self.assertEqual(result['reasons'], chat['reasons'])
+
+    def test_mm_embeddings_no_media_caveat_splits_by_workload(self):
+        plain = caveats.evaluate_types(
+            ['mm-embeddings-cache-scorer'], '/v1/chat/completions', self.data, None, 'chat',
+        )
+        ocr = caveats.evaluate_types(
+            ['mm-embeddings-cache-scorer'], '/v1/chat/completions', self.data, None, 'ocr',
+        )
+        self.assertTrue(any('no input media' in reason for reason in plain['reasons']))
+        self.assertFalse(any('no input media' in reason for reason in ocr['reasons']))
+        self.assertTrue(any('Input media is present' in reason for reason in ocr['reasons']))
+        # Endpoints without a workload concept keep the original caveat.
+        completions = caveats.evaluate_types(
+            ['mm-embeddings-cache-scorer'], '/v1/completions', self.data, None,
+        )
+        self.assertTrue(any('no input media' in reason for reason in completions['reasons']))
+
+    def test_prefix_cache_ocr_advisory_is_ocr_only(self):
+        chat = caveats.evaluate_types(
+            ['prefix-cache-scorer'], '/v1/chat/completions', self.data, None, 'chat',
+        )
+        ocr = caveats.evaluate_types(
+            ['prefix-cache-scorer'], '/v1/chat/completions', self.data, None, 'ocr',
+        )
+        self.assertEqual(chat['severity'], 'ok')
+        self.assertEqual(ocr['severity'], 'warning')
+        self.assertTrue(any('cache producer' in reason for reason in ocr['reasons']))
+        self.assertTrue(any('placeholder token spans' in detail for detail in ocr['details']))
+
     def test_data_covers_only_warning_and_diagnostic_status_with_concise_messages(self):
         for scorer in self.data['scorers'].values():
             for item in scorer['caveats']:
