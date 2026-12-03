@@ -74,7 +74,10 @@ and Compare also show local warnings while their live check is pending.
      (`oc rollout status`);
   5. verifies the requested change is present in the live config.
   Failed rollouts are never auto-reverted — the UI shows the error and offers
-  an explicit revert from the saved backup. Restores themselves create a new
+  an explicit revert from the saved backup. A revert restores the exact
+  ConfigMap, data key and container the backup was taken from (not what
+  discovery would resolve now); if that target no longer exists, the job
+  fails before patching anything. Restores themselves create a new
   backup first, so they can be undone too. Your oc login needs patch rights on
   the ConfigMap and rollout rights on the Deployment.
 - The live ConfigMap is the builder's only source of truth (it is

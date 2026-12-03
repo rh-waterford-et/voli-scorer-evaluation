@@ -511,13 +511,17 @@ def sync_profile_map(state: dict, namespace: str) -> dict:
 # --- backups --------------------------------------------------------------------
 
 
-def save_backup(fetched: dict, namespace: str, epp_deployment: str, summary: str) -> dict:
+def save_backup(fetched: dict, namespace: str, epp_deployment: str, summary: str,
+                epp_container: str = "epp") -> dict:
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     backup = {
         "id": _new_id(),
         "created_at": _now(),
         "namespace": namespace,
         "epp_deployment": epp_deployment,
+        # The container is recorded so a revert restarts and re-reads the
+        # same container the apply targeted, even when it was overridden.
+        "epp_container": epp_container,
         "configmap": fetched["configmap_name"],
         "config_key": fetched["config_key"],
         "resource_version": fetched["resource_version"],
@@ -688,7 +692,8 @@ class ApplyJob:
 
         def do_backup() -> str:
             backup = save_backup(
-                fetched, self._namespace, self._epp_deployment, self.summary
+                fetched, self._namespace, self._epp_deployment, self.summary,
+                self._epp_container,
             )
             with self._lock:
                 self.backup_id = backup["id"]
@@ -830,12 +835,18 @@ class BuilderManager:
 
     def start_revert(self, backup_id: str) -> str:
         backup = load_backup(backup_id)
+        # The saved target is authoritative: revert must restore the same
+        # ConfigMap, key and container the apply wrote to, even when
+        # discovery would now resolve elsewhere. Only the container name is
+        # missing from old backups (legacy default "epp").
         job = ApplyJob(
             "revert",
             f"restore backup {backup_id} ({backup.get('operation') or 'unknown operation'})",
             namespace=backup["namespace"],
             epp_deployment=backup["epp_deployment"],
-            epp_container="epp",
+            epp_container=backup.get("epp_container") or "epp",
+            configmap=backup["configmap"],
+            config_key=backup["config_key"],
             restore_text=backup["text"],
         )
         self._live[job.id] = job
