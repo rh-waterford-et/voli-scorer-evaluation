@@ -20,7 +20,7 @@ import { useTheme } from '../theme'
 import type { ProfilesCheckResponse, RunDetail, ScriptRun } from '../types'
 import { comparisonState, runCoverageOf, coverageLabel, coverageAdvisory, countProfilesWithValue, type CoverageEntry } from '../comparisonPolicy'
 import { METRIC_LABELS, METRIC_ORDER, fmtMs, loadLabel } from '../format'
-import { isTranscription, promptOf, transcriptionModeState, speechModeState, speechBatchSettingsState, comparisonRouteOf, documentsOf, isOcrChat, chatWorkloadState, ocrImageHashOf } from '../comparePrompts'
+import { isTranscription, promptOf, transcriptionModeState, speechModeState, speechSettingsState, speechBatchSettingsState, comparisonRouteOf, documentsOf, isOcrChat, chatWorkloadState, ocrImageHashOf } from '../comparePrompts'
 
 type Stat = 'mean' | 'p50' | 'p99'
 
@@ -288,6 +288,27 @@ export default function Compare() {
   }
   if (batchSettings.formatMismatch) {
     mismatched.push('batch audio format')
+  }
+  // Single speech: voice and format are recorded for new runs; older runs
+  // without a recorded or form value are unknown and only warn.
+  const speechSettings = speechSettingsState(details)
+  if (speechSettings.voiceMismatch) {
+    mismatched.push('speech voice')
+  }
+  if (speechSettings.formatMismatch) {
+    mismatched.push('speech audio format')
+  }
+  if (speechSettings.voiceUnknown > 0) {
+    comparisonWarnings.push(
+      `${speechSettings.voiceUnknown} of the selected speech run${speechSettings.voiceUnknown === 1 ? '' : 's'} ` +
+        'have no recorded voice; voices may differ between runs.',
+    )
+  }
+  if (speechSettings.formatUnknown > 0) {
+    comparisonWarnings.push(
+      `${speechSettings.formatUnknown} of the selected speech run${speechSettings.formatUnknown === 1 ? '' : 's'} ` +
+        'have no recorded audio format; formats may differ between runs.',
+    )
   }
   if (transcriptionModes.unknown) {
     comparisonWarnings.push('Some transcription runs have unknown streaming mode; comparison may not be equivalent.')

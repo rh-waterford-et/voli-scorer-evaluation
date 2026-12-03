@@ -111,6 +111,15 @@ class RenderTests(unittest.TestCase):
             "modalities": ["audio"], "speech_stream": False,
         }))
         self.assertIn("speech <code>non-streaming</code>", non_streaming)
+        # Voice and format render for single speech too (pinned and
+        # recorded like batch speech), not only in the batch block.
+        with_values = report_html.render_run_html(speech_detail({
+            "endpoint": "http://gateway:31670/v1/audio/speech",
+            "modalities": ["audio"], "speech_stream": False,
+            "voice": "alloy", "response_format": "wav",
+        }))
+        self.assertIn("voice <code>alloy</code>", with_values)
+        self.assertIn("format <code>wav</code>", with_values)
         # Missing field means streaming (every pre-mode-field speech run was).
         streaming = report_html.render_run_html(speech_detail({
             "endpoint": "http://gateway:31670/v1/audio/speech",

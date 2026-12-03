@@ -734,6 +734,9 @@ def _header_panel(detail: dict, params: dict, results: dict, route: Optional[str
         lines.append(f'speech <code>{"streaming" if stream is not False else "non-streaming"}</code>')
     if flags["speech_batch"] and isinstance(results.get("prompts"), list):
         lines.append(f'batch items <code>{len(results["prompts"])}</code>')
+    if flags["speech"] or flags["speech_batch"]:
+        # Voice and format are pinned and recorded for both single and
+        # batch speech; the item count above is batch-only.
         if results.get("voice") is not None:
             lines.append(f'voice <code>{esc(str(results["voice"]))}</code>')
         if results.get("response_format") is not None:

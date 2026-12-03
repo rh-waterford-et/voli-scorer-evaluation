@@ -64,6 +64,38 @@ export function speechBatchSettingsState(details: RunDetail[]): { voiceMismatch:
   }
 }
 
+// Single speech runs: voice and format are recorded for new runs; older
+// runs (and dashboard runs whose form fields were left blank) carry no
+// value, which is unknown, not a confirmed difference. A null next to a
+// known value must therefore not count as a mismatch — the same policy as
+// image sizes. Recorded values win over explicit form values. An empty
+// string is a missing value too: the backend omits empty voice and format
+// flags, so a legacy run storing "" recorded nothing.
+export function speechSettingsState(details: RunDetail[]): {
+  voiceMismatch: boolean
+  formatMismatch: boolean
+  voiceUnknown: number
+  formatUnknown: number
+} {
+  const nonEmpty = (value: string | null | undefined): string | null =>
+    value != null && value !== '' ? value : null
+  const speechRuns = details.filter(isSpeechRun)
+  const voiceOf = (detail: RunDetail) =>
+    nonEmpty(detail.results?.voice) ?? nonEmpty(detail.params?.voice)
+  const formatOf = (detail: RunDetail) =>
+    nonEmpty(detail.results?.response_format) ?? nonEmpty(detail.params?.audio_format)
+  const voices = speechRuns.map(voiceOf)
+  const formats = speechRuns.map(formatOf)
+  const knownVoices = Array.from(new Set(voices.filter((value): value is string => value != null)))
+  const knownFormats = Array.from(new Set(formats.filter((value): value is string => value != null)))
+  return {
+    voiceMismatch: knownVoices.length > 1,
+    formatMismatch: knownFormats.length > 1,
+    voiceUnknown: voices.filter((value) => value == null).length,
+    formatUnknown: formats.filter((value) => value == null).length,
+  }
+}
+
 // Comparison key for a prompt sequence. A single prompt is its own key; a
 // sequence is serialized as a JSON array so prompt boundaries and order are
 // preserved — one multiline prompt and two cycled prompts never compare equal.

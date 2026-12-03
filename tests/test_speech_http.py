@@ -127,6 +127,36 @@ class SpeechHttpTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         return server
 
+    def test_export_records_default_voice_and_format(self):
+        # Voice and format are pinned and recorded like batch speech: the
+        # export must carry the effective values, and they must match what
+        # was actually sent.
+        Handler.requests = []
+        server = self.with_server()
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "result.json"
+            run_cli(server.server_port, output, "--no-speech-stream")
+            result = json.loads(output.read_text())
+            self.assertEqual(result["voice"], "vivian")
+            self.assertEqual(result["response_format"], "pcm")
+            for path, accept, payload in Handler.requests:
+                self.assertEqual(payload["voice"], "vivian")
+                self.assertEqual(payload["response_format"], "pcm")
+
+    def test_export_records_explicit_voice_and_format(self):
+        Handler.requests = []
+        server = self.with_server()
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "result.json"
+            run_cli(server.server_port, output,
+                    "--no-speech-stream", "--voice", "alloy", "--audio-format", "wav")
+            result = json.loads(output.read_text())
+            self.assertEqual(result["voice"], "alloy")
+            self.assertEqual(result["response_format"], "wav")
+            for path, accept, payload in Handler.requests:
+                self.assertEqual(payload["voice"], "alloy")
+                self.assertEqual(payload["response_format"], "wav")
+
     def test_non_streaming_complete_audio_body(self):
         reset_handler(usage_headers=dict(USAGE_HEADERS))
         server = self.with_server()

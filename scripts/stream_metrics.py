@@ -2325,10 +2325,14 @@ def main():
                 "response_format": args.audio_format or "pcm",
             })
         if args.endpoint == "/v1/audio/speech":
-            # Delivery mode, so imported CLI reports carry the same provenance
-            # as dashboard runs and Compare can check it.
+            # Delivery mode, voice and format, so imported CLI reports carry
+            # the same provenance as dashboard runs and Compare can check
+            # them. Voice and format are pinned and recorded (matching batch
+            # speech), never a silent server default.
             payload.update({
                 "speech_stream": args.speech_stream,
+                "voice": args.voice or "vivian",
+                "response_format": args.audio_format or "pcm",
             })
         if args.endpoint == "/v1/completions":
             # Token cap, so imported CLI reports carry the same workload
