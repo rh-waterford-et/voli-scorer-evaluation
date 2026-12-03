@@ -143,7 +143,13 @@ export function promptOf(detail: RunDetail): string | null {
     return isTranscription(detail) ? '(no hint)' : '(script default)'
   }
   if (isTranscription(detail) && Array.isArray(detail.results?.transcription_hints)) {
-    return detail.results.transcription_hints.join('\n').trim() || '(no hint)'
+    // Legacy reports predate the recorded prompt sequence. Every nonempty
+    // hint list goes through the same key helper as recorded prompts, so
+    // the same hints compare equal in an old and a new report — including
+    // a whitespace-only hint, which the helper maps to its empty label.
+    // An empty list is no hint.
+    const hints = detail.results.transcription_hints
+    return hints.length ? promptKey(hints) : '(no hint)'
   }
   return null
 }

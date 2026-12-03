@@ -30,3 +30,27 @@ test('translations runs share the transcription mode confounder', () => {
 test('translations prompts fall back to no-hint like transcriptions', () => {
   assert.equal(promptOf({ params: { endpoint: '/v1/audio/translations' } }), '(no hint)')
 })
+
+test('legacy transcription hints and recorded prompts compare equal', () => {
+  // A new report records the effective sequence in results.prompts; an old
+  // report only has transcription_hints. The same hints must produce the
+  // same comparison key in both shapes.
+  const legacy = (hints) => ({
+    results: { endpoint: 'http://example/v1/audio/transcriptions', transcription_hints: hints },
+  })
+  const modern = (prompts) => ({
+    results: { endpoint: 'http://example/v1/audio/transcriptions', prompts },
+  })
+  // Single hint: the hint text itself.
+  assert.equal(promptOf(legacy(['describe the audio'])), promptOf(modern(['describe the audio'])))
+  // Multiple hints: the serialized sequence (a newline join would differ).
+  const hints = ['first hint', 'second hint']
+  assert.equal(promptOf(legacy(hints)), promptOf(modern(hints)))
+  assert.match(promptOf(legacy(hints)), /^\[/)
+  // No hint in either shape.
+  assert.equal(promptOf(legacy([])), '(no hint)')
+  // A whitespace-only hint is sent (the multipart form includes it), so
+  // both report shapes must agree on its key — the helper's empty label,
+  // not '(no hint)', which would conflate it with no hint at all.
+  assert.equal(promptOf(legacy(['   '])), promptOf(modern(['   '])))
+})

@@ -118,6 +118,34 @@ class HttpTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_empty_prompt_is_not_sent_and_exports_as_no_prompt(self):
+        # Image edits are multipart and the form omits an empty prompt
+        # field entirely, so --prompt "" exports as no prompt at all —
+        # unlike JSON endpoints, which send it as-is and record [""].
+        Handler.requests = []
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                image_path = Path(temp) / "cat.png"
+                image_path.write_bytes(INPUT_PNG)
+                output = Path(temp) / "result.json"
+                subprocess.run([
+                    sys.executable, str(ROOT / "scripts" / "stream_metrics.py"),
+                    "--url", f"http://127.0.0.1:{server.server_port}", "--model", "flux-edit",
+                    "--endpoint", "/v1/images/edits", "--profile", "default", "--prompt", "",
+                    "--image", str(image_path), "--run", "1x1",
+                    "--no-backend-lookup", "--output-json", str(output),
+                ], capture_output=True, text=True, timeout=15, check=True)
+                results = json.loads(output.read_text())
+                self.assertEqual(results["prompts"], [])
+                for path, accept, fields, files in Handler.requests:
+                    self.assertNotIn("prompt", fields)
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 class DashboardHttpTests(unittest.IsolatedAsyncioTestCase):
     async def test_upload_runs_benchmark_and_keeps_image_provenance(self):

@@ -60,3 +60,9 @@ test('a one-item batch never collides with a multi-item list', () => {
     promptOf({ params: { endpoint: '/v1/audio/speech/batch', prompts_text: 'a\nb' } }),
   )
 })
+
+test('imported embeddings reports resolve to the embeddings route', () => {
+  // The original gap: single-run embeddings exports carried no endpoint,
+  // so Compare fell through to the chat caveat fallback.
+  assert.equal(comparisonRouteOf({ results: { endpoint: 'http://example/v1/embeddings' } }), '/v1/embeddings')
+})

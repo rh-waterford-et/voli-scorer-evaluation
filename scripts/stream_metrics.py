@@ -2278,9 +2278,6 @@ def main():
     if args.output_json:
         if suite_mode:
             payload = {
-                "model": args.model,
-                "endpoint": endpoint_url(args.url, args.endpoint),
-                "modalities": modalities,
                 "image_size": args.size or None if args.endpoint in IMAGE_ENDPOINTS else None,
                 "edit_image": public_edit_image(args.edit_image),
                 "transcribe_audio": public_edit_image(args.transcribe_audio),
@@ -2289,33 +2286,41 @@ def main():
             }
         else:
             payload = serializable_run(runs[0])
+        # Workload provenance, written once for every export (single run or
+        # suite), in the fields the store and Compare already read: model,
+        # endpoint, modalities and the effective prompt sequence. Without
+        # these, an imported single-run chat or embeddings report carries no
+        # route (Compare falls back to the chat caveats) and no prompt
+        # provenance. An explicitly empty prompt is preserved for JSON
+        # endpoints (--prompt "" is sent as-is); multipart endpoints omit
+        # the prompt field entirely when it is empty, so it exports as no
+        # prompt at all.
+        if args.endpoint in TRANSCRIPTION_ENDPOINTS or args.endpoint == "/v1/images/edits":
+            effective_prompts = [prompt for prompt in prompts if prompt]
+        else:
+            effective_prompts = [prompt for prompt in prompts if prompt is not None]
+        payload.update({
+            "model": args.model,
+            "endpoint": endpoint_url(args.url, args.endpoint),
+            "modalities": modalities,
+            "prompts": effective_prompts,
+        })
         if args.endpoint in IMAGE_ENDPOINTS:
             payload.update({
-                "model": args.model,
-                "endpoint": endpoint_url(args.url, args.endpoint),
-                "modalities": modalities,
                 "image_size": args.size or None,
                 "edit_image": public_edit_image(args.edit_image),
             })
         if args.endpoint in TRANSCRIPTION_ENDPOINTS:
             payload.update({
-                "model": args.model,
-                "endpoint": endpoint_url(args.url, args.endpoint),
-                "modalities": modalities,
                 "transcribe_audio": public_edit_image(args.transcribe_audio),
                 "language": args.language if args.endpoint == "/v1/audio/transcriptions" else None,
-                "transcription_hints": [prompt for prompt in prompts if prompt],
+                "transcription_hints": effective_prompts,
                 "transcription_stream": args.transcription_stream,
             })
         if args.endpoint == "/v1/audio/speech/batch":
-            # The fixed item list and the batch-level settings, so imported
-            # CLI reports carry the same provenance as dashboard runs and
-            # Compare can check them.
+            # Batch-level settings, so imported CLI reports carry the same
+            # provenance as dashboard runs and Compare can check them.
             payload.update({
-                "model": args.model,
-                "endpoint": endpoint_url(args.url, args.endpoint),
-                "modalities": modalities,
-                "prompts": [prompt for prompt in prompts if prompt],
                 "voice": args.voice or "vivian",
                 "response_format": args.audio_format or "pcm",
             })
@@ -2323,44 +2328,26 @@ def main():
             # Delivery mode, so imported CLI reports carry the same provenance
             # as dashboard runs and Compare can check it.
             payload.update({
-                "model": args.model,
-                "endpoint": endpoint_url(args.url, args.endpoint),
-                "modalities": modalities,
                 "speech_stream": args.speech_stream,
             })
         if args.endpoint == "/v1/completions":
-            # Effective prompt sequence and token cap, so imported CLI reports
-            # carry the same workload provenance as dashboard runs and Compare
-            # can check them.
+            # Token cap, so imported CLI reports carry the same workload
+            # provenance as dashboard runs and Compare can check them.
             payload.update({
-                "model": args.model,
-                "endpoint": endpoint_url(args.url, args.endpoint),
-                "modalities": modalities,
-                "prompts": prompts,
                 "max_tokens": args.max_tokens,
             })
         if args.endpoint == "/v1/rerank":
-            # Effective query sequence and ordered document list, so imported
-            # CLI reports carry the same workload provenance as dashboard runs
-            # and Compare can check them.
+            # Ordered document list, so imported CLI reports carry the same
+            # workload provenance as dashboard runs and Compare can check
+            # them.
             payload.update({
-                "model": args.model,
-                "endpoint": endpoint_url(args.url, args.endpoint),
-                "modalities": modalities,
-                "prompts": prompts,
                 "rerank_documents": args.rerank_documents,
             })
         if ocr_chat:
-            # OCR workload provenance: workload, input image, effective prompt
-            # sequence and token cap, so imported CLI reports carry the same
-            # metadata as dashboard runs and Compare can check them.
+            # OCR workload provenance: workload, input image and token cap.
             payload.update({
-                "model": args.model,
-                "endpoint": endpoint_url(args.url, args.endpoint),
-                "modalities": modalities,
                 "workload": "ocr",
                 "ocr_image": public_edit_image(args.ocr_image),
-                "prompts": prompts,
                 "max_tokens": args.max_tokens,
             })
         args.output_json.write_text(json.dumps(payload, indent=2) + "\n")
