@@ -1257,6 +1257,11 @@ def resolve_backends(args, results, run_id, since_time, ip_to_pod, gateway_pods)
         print("Backend lookup: no Gateway pod found; pod names remain unknown.", file=sys.stderr)
         return
     records = {}
+    # A Gateway whose logs cannot be read must not discard the records
+    # already collected from healthy replicas: the failure is remembered,
+    # the loop continues, and each persistently failing pod is reported
+    # once after it ends.
+    failed = {}
     deadline = time.monotonic() + args.gateway_wait
     while True:
         for gateway_pod in gateway_pods:
@@ -1266,15 +1271,24 @@ def resolve_backends(args, results, run_id, since_time, ip_to_pod, gateway_pods)
                     "-c", args.gateway_container, f"--since-time={since_time}",
                 ])
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-                print(f"Backend lookup: {error}", file=sys.stderr)
-                return
+                failed[gateway_pod] = error
+                continue
+            failed.pop(gateway_pod, None)
             for index, entries in gateway_records(output, run_id, args.endpoint).items():
                 records.setdefault(index, set()).update(entries)
+        # Record coverage: every iteration has a log record. The record's
+        # upstream can still be unknown; that is handled below.
         if all(result["iteration"] in records for result in results):
             break
         if time.monotonic() >= deadline:
             break
         time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+    for gateway_pod, error in failed.items():
+        print(
+            f"Backend lookup: could not read logs of Gateway pod {gateway_pod}: {error}; "
+            "requests served only by it remain without backend attribution.",
+            file=sys.stderr,
+        )
     for result in results:
         matches = records.get(result["iteration"], set())
         if len(matches) != 1:
