@@ -164,6 +164,7 @@ def _endpoint_flags(route: Optional[str]) -> dict:
         "transcription": route == "/v1/audio/transcriptions",
         "completions": route == "/v1/completions",
         "rerank": route == "/v1/rerank",
+        "speech": route == "/v1/audio/speech",
     }
 
 
@@ -718,6 +719,10 @@ def _header_panel(detail: dict, params: dict, results: dict, route: Optional[str
     if flags["transcription"]:
         stream = results.get("transcription_stream", params.get("transcription_stream"))
         lines.append(f'transcription <code>{"streaming" if stream else ("batch" if stream is not None else "unknown")}</code>')
+    if flags["speech"]:
+        # Missing field means streaming: every pre-mode-field speech run was.
+        stream = results.get("speech_stream", params.get("speech_stream"))
+        lines.append(f'speech <code>{"streaming" if stream is not False else "non-streaming"}</code>')
     if params.get("url"):
         lines.append(f'gateway <code>{esc(params["url"])}</code>')
     if params.get("namespace"):

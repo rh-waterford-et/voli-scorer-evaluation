@@ -382,6 +382,8 @@ export default function RunView() {
   // duplicate column rather than showing it twice.
   const isCompletions = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/completions')
   const isRerank = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/rerank')
+  // Speech delivery mode: exact route match (never the batch endpoint).
+  const isSpeech = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/audio/speech')
   // A chat run's workload: "ocr" when recorded, otherwise plain chat.
   const isOcr = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/chat/completions') &&
     (detail?.results?.workload ?? detail?.params?.workload) === 'ocr'
@@ -569,6 +571,7 @@ export default function RunView() {
                 <> · documents <code>{detail.results.rerank_documents.length}</code></>
               )}
               {isTranscription && <> · transcription <code>{(detail.results.transcription_stream ?? params?.transcription_stream) == null ? 'unknown' : (detail.results.transcription_stream ?? params?.transcription_stream) ? 'streaming' : 'batch'}</code></>}
+              {isSpeech && <> · speech <code>{(detail.results.speech_stream ?? params?.speech_stream) === false ? 'non-streaming' : 'streaming'}</code></>}
             </>
           )}
           {params && (

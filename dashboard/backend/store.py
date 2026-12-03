@@ -64,6 +64,7 @@ def normalize_output(document) -> Optional[dict]:
             "transcription_hints": document.get("transcription_hints"),
             "language": document.get("language"),
             "transcription_stream": document.get("transcription_stream"),
+            "speech_stream": document.get("speech_stream"),
             "workload": document.get("workload"),
             "ocr_image": document.get("ocr_image"),
             "prompts": document.get("prompts"),
@@ -80,6 +81,7 @@ def normalize_output(document) -> Optional[dict]:
             "transcription_hints": document.get("transcription_hints"),
             "language": document.get("language"),
             "transcription_stream": document.get("transcription_stream"),
+            "speech_stream": document.get("speech_stream"),
             "workload": document.get("workload"),
             "ocr_image": document.get("ocr_image"),
             "prompts": document.get("prompts"),
@@ -270,6 +272,7 @@ class RunStore:
         """Merge every completed attempt's result file into one document."""
         runs = []
         model = endpoint = image_size = edit_image = transcribe_audio = language = transcription_hints = transcription_stream = None
+        speech_stream = None
         workload = None
         ocr_image = None
         prompts = None
@@ -300,6 +303,9 @@ class RunStore:
             language = language or normalized.get("language")
             if transcription_stream is None:
                 transcription_stream = normalized.get("transcription_stream")
+            # is None guards: an explicit False must survive the merge.
+            if speech_stream is None:
+                speech_stream = normalized.get("speech_stream")
             workload = workload or normalized.get("workload")
             ocr_image = ocr_image or normalized.get("ocr_image")
             if prompts is None:
@@ -337,12 +343,15 @@ class RunStore:
         language = language or params.get("language")
         if transcription_stream is None:
             transcription_stream = params.get("transcription_stream")
+        if speech_stream is None:
+            speech_stream = params.get("speech_stream")
         if max_tokens is None:
             max_tokens = params.get("max_tokens")
         return {"model": model, "endpoint": endpoint, "modalities": modalities,
                 "image_size": image_size, "edit_image": edit_image,
                 "transcribe_audio": transcribe_audio, "transcription_hints": transcription_hints,
                 "language": language, "transcription_stream": transcription_stream,
+                "speech_stream": speech_stream,
                 "workload": workload, "ocr_image": ocr_image,
                 "prompts": prompts, "max_tokens": max_tokens,
                 "rerank_documents": rerank_documents, "runs": runs}

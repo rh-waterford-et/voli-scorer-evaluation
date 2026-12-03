@@ -15,6 +15,28 @@ export function transcriptionModeState(details: RunDetail[]): { mismatch: boolea
   }
 }
 
+// Speech runs. Exact route match on both shapes (params endpoint and the
+// full results URL): endsWith('/v1/audio/speech') never matches the batch
+// endpoint, so a future /v1/audio/speech/batch run cannot inherit this
+// single-request mode.
+export function isSpeechRun(detail: RunDetail): boolean {
+  return detail.params?.endpoint === '/v1/audio/speech' ||
+    (detail.results?.endpoint ?? '').endsWith('/v1/audio/speech')
+}
+
+// A speech run's delivery mode: "non-streaming" when recorded, otherwise
+// streaming. Every speech run made by this tool before the mode field
+// existed was streaming, so a missing field means streaming rather than
+// unknown.
+export function speechModeOf(detail: RunDetail): boolean {
+  return detail.results?.speech_stream ?? detail.params?.speech_stream ?? true
+}
+
+export function speechModeState(details: RunDetail[]): { mismatch: boolean } {
+  const modes = details.filter(isSpeechRun).map(speechModeOf)
+  return { mismatch: modes.includes(true) && modes.includes(false) }
+}
+
 // Comparison key for a prompt sequence. A single prompt is its own key; a
 // sequence is serialized as a JSON array so prompt boundaries and order are
 // preserved — one multiline prompt and two cycled prompts never compare equal.

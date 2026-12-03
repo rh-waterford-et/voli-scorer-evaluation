@@ -20,7 +20,7 @@ import { useTheme } from '../theme'
 import type { ProfilesCheckResponse, RunDetail, ScriptRun } from '../types'
 import { comparisonState } from '../comparisonPolicy'
 import { METRIC_LABELS, METRIC_ORDER, fmtMs, loadLabel } from '../format'
-import { isTranscription, promptOf, transcriptionModeState, documentsOf, isOcrChat, chatWorkloadState, ocrImageHashOf } from '../comparePrompts'
+import { isTranscription, promptOf, transcriptionModeState, speechModeState, documentsOf, isOcrChat, chatWorkloadState, ocrImageHashOf } from '../comparePrompts'
 
 type Stat = 'mean' | 'p50' | 'p99'
 
@@ -283,10 +283,17 @@ export default function Compare() {
   }
   const comparisonWarnings: string[] = []
   const transcriptionModes = transcriptionModeState(details)
+  const speechModes = speechModeState(details)
   const comparisonMetricLabel = (key: string) => details.length > 0 && details.every(isTranscription) && key === 'ttft_ms'
     ? 'First transcript text' : (METRIC_LABELS[key] ?? key)
   if (transcriptionModes.mismatch) {
     mismatched.push('transcription mode (streaming vs batch)')
+  }
+  if (speechModes.mismatch) {
+    // Delivery mode changes what client-observed end-to-end includes
+    // (incremental drain vs complete generation before the body), so the
+    // comparison is not equivalent.
+    mismatched.push('speech mode (streaming vs non-streaming)')
   }
   if (transcriptionModes.unknown) {
     comparisonWarnings.push('Some transcription runs have unknown streaming mode; comparison may not be equivalent.')

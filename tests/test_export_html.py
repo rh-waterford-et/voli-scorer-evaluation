@@ -99,6 +99,32 @@ class RenderTests(unittest.TestCase):
         self.assertIn("cancelled", document)
         self.assertNotIn("Partial results", report_html.render_run_html(make_detail()))
 
+    def test_speech_mode_line(self):
+        def speech_detail(results_extra):
+            return make_detail(
+                params={"endpoint": "/v1/audio/speech", "url": "http://gateway:31670"},
+                results_extra=results_extra,
+            )
+
+        non_streaming = report_html.render_run_html(speech_detail({
+            "endpoint": "http://gateway:31670/v1/audio/speech",
+            "modalities": ["audio"], "speech_stream": False,
+        }))
+        self.assertIn("speech <code>non-streaming</code>", non_streaming)
+        # Missing field means streaming (every pre-mode-field speech run was).
+        streaming = report_html.render_run_html(speech_detail({
+            "endpoint": "http://gateway:31670/v1/audio/speech",
+            "modalities": ["audio"],
+        }))
+        self.assertIn("speech <code>streaming</code>", streaming)
+        # The batch endpoint is a different route and never inherits the
+        # single-request mode line.
+        batch = report_html.render_run_html(make_detail(
+            params={"endpoint": "/v1/audio/speech/batch", "url": "http://gateway:31670"},
+            results_extra={"endpoint": "http://gateway:31670/v1/audio/speech/batch"},
+        ))
+        self.assertNotIn("speech <code>", batch)
+
     def test_unknown_scorer_description_is_labeled(self):
         run = make_run(scorer=None)
         document = report_html.render_run_html(make_detail(run=run))

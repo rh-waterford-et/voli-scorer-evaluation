@@ -279,6 +279,19 @@ def sniff_audio_format(data):
     return None
 
 
+def wav_frame_count(data):
+    """Frame count of a PCM WAV, or None for unsupported/invalid input.
+
+    Used where the count itself matters: wav_duration rounds to
+    milliseconds, so a valid one-frame WAV would read as zero-length.
+    """
+    try:
+        with wave.open(io.BytesIO(data), "rb") as audio:
+            return audio.getnframes()
+    except (wave.Error, EOFError):
+        return None
+
+
 def wav_duration(data):
     """Duration of a complete PCM WAV, or None for unsupported/invalid input."""
     try:
@@ -384,14 +397,19 @@ def payload_for(args, prompt, modalities):
             payload["size"] = args.size
         return payload
     if args.endpoint == "/v1/audio/speech":
-        return {
+        payload = {
             "model": args.model,
             "input": prompt,
             "voice": args.voice or "vivian",
-            "stream": True,
-            "stream_format": "sse",
             "response_format": args.audio_format or "pcm",
         }
+        if getattr(args, "speech_stream", True):
+            # Streaming SSE is the tool's default. Omitting both fields
+            # selects the server's non-streaming mode: a complete audio
+            # body in the response.
+            payload["stream"] = True
+            payload["stream_format"] = "sse"
+        return payload
 
     if args.endpoint == "/v1/chat/completions" and getattr(args, "workload", None) == "ocr":
         # One inline image per request. Inline bytes are the only form the
@@ -542,6 +560,65 @@ def read_image_response(response, content_type, result, label):
     return document
 
 
+def read_speech_audio_response(response, content_type, result):
+    """Validate a complete-body (non-streaming) speech response.
+
+    Success requires a nonempty body that is audio either by Content-Type
+    or by signature: a 200 HTML gateway page or an unexpected SSE stream
+    must fail rather than enter latency samples. The declared audio/*
+    type names the format (signature sniffing only backs a missing or
+    generic type, so valid PCM is never mislabeled), and a WAV with zero
+    audio frames is rejected like an empty body. Audio content itself is
+    never judged. Fills the speech_audio_* result fields and usage from
+    the non-streaming token headers when the server sends them
+    (best-effort: a gateway may strip them).
+    """
+    body = response.read()
+    if not body:
+        raise RuntimeError("speech response contained no audio data")
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type == "application/json" or media_type.endswith("+json"):
+        # A JSON body on this path is an error document (or a wrong-mode
+        # response); surface its message when parseable.
+        try:
+            document = json.loads(body)
+        except (ValueError, UnicodeDecodeError):
+            document = None
+        if isinstance(document, dict) and document.get("error"):
+            raise RuntimeError(f"server error: {str(document['error'])[:500]}")
+        raise RuntimeError(f"expected audio data, got {content_type!r}")
+    if media_type.startswith("audio/"):
+        # The declared type names the format; sniffing first would mislabel
+        # valid PCM that happens to start with mp3-like sync bytes.
+        audio_format = media_type.split("/", 1)[1]
+    else:
+        # Missing or generic Content-Type: the signature must carry it.
+        audio_format = sniff_audio_format(body)
+        if audio_format is None:
+            snippet = body[:160].decode("utf-8", errors="replace")
+            raise RuntimeError(f"expected audio data, got {content_type!r}: {snippet!r}")
+    if audio_format == "wav" and wav_frame_count(body) == 0:
+        # A header with zero audio frames is no audio: a pod that produced
+        # nothing must not enter latency samples as the fast one.
+        raise RuntimeError("speech response WAV contained no audio frames")
+    result["speech_audio_bytes"] = len(body)
+    result["speech_audio_format"] = audio_format
+    result["speech_audio_content_type"] = media_type or None
+    # Non-streaming responses have no JSON carrier; non-diffusion speech
+    # servers report usage through these headers instead.
+    usage = {}
+    for header, key in (
+        ("x-vllm-omni-input-tokens", "input_tokens"),
+        ("x-vllm-omni-output-tokens", "output_tokens"),
+        ("x-vllm-omni-total-tokens", "total_tokens"),
+    ):
+        value = response.headers.get(header)
+        if value is not None and value.strip().isdigit():
+            usage[key] = int(value.strip())
+    if usage:
+        result["usage"] = usage
+
+
 def run_request(index, args, prompt, modalities, run_id, session_token=None):
     sent_id = str(uuid.uuid4())
     marker = f"voli-stream-metrics/{run_id}/{index}"
@@ -579,11 +656,24 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
         result["transcript_format"] = None  # json | text
     if args.endpoint == "/v1/rerank":
         result["rerank_results"] = None  # ranked results; one per submitted document
+    if args.endpoint == "/v1/audio/speech":
+        # Complete-body (non-streaming) responses; None in streaming mode.
+        result["speech_audio_bytes"] = None
+        result["speech_audio_format"] = None
+        result["speech_audio_content_type"] = None
     json_endpoints = ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",)
     body, body_content_type = request_body(args, prompt, modalities)
+    if args.endpoint == "/v1/audio/speech" and not getattr(args, "speech_stream", True):
+        accept = "audio/*"
+    elif getattr(args, "transcription_stream", False):
+        accept = "text/event-stream"
+    elif args.endpoint in json_endpoints:
+        accept = "application/json"
+    else:
+        accept = "text/event-stream"
     headers = {
         "Content-Type": body_content_type,
-        "Accept": "text/event-stream" if getattr(args, "transcription_stream", False) else ("application/json" if args.endpoint in json_endpoints else "text/event-stream"),
+        "Accept": accept,
         "User-Agent": marker,
         "X-Request-Id": sent_id,
     }
@@ -782,6 +872,10 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                     result["usage"] = document["usage"]
                 result["status"] = "ok"
                 return result
+            if args.endpoint == "/v1/audio/speech" and not getattr(args, "speech_stream", True):
+                read_speech_audio_response(response, content_type, result)
+                result["status"] = "ok"
+                return result
             if "text/event-stream" not in content_type.lower():
                 snippet = response.read(1000).decode("utf-8", errors="replace")
                 raise RuntimeError(f"expected SSE, got {content_type!r}: {snippet}")
@@ -942,9 +1036,12 @@ def add_metrics(result, tokenizer, modalities):
         (text_times[-1] - text_times[0]) * 1000 / (count - 1)
         if len(text_times) >= 2 and count >= 2 else None
     )
+    # A complete-body speech response establishes audio presence without
+    # streamed events; its audio_times list stays empty by design.
+    audio_present = bool(audio_times) or result.get("speech_audio_bytes") is not None
     result["missing_modalities"] = [
-        modality for modality, times in (("text", visible_times), ("audio", audio_times))
-        if modality in modalities and not times
+        modality for modality, present in (("text", bool(visible_times)), ("audio", audio_present))
+        if modality in modalities and not present
     ] if result["status"] == "ok" else []
 
 
@@ -1490,11 +1587,16 @@ def print_run_report(run, args, modalities):
                 "recognition should not look fast."
             )
     elif args.endpoint == "/v1/audio/speech":
-        print_latency_table([
-            ("TTFA (first audio event)", samples["ttfa_ms"], "ms"),
-            ("Audio chunk gap", samples["audio_gap_ms"], "ms"),
-            ("End-to-end", samples["e2e_ms"], "ms"),
-        ])
+        if args.speech_stream:
+            print_latency_table([
+                ("TTFA (first audio event)", samples["ttfa_ms"], "ms"),
+                ("Audio chunk gap", samples["audio_gap_ms"], "ms"),
+                ("End-to-end", samples["e2e_ms"], "ms"),
+            ])
+        else:
+            print_latency_table([
+                ("End-to-end", samples["e2e_ms"], "ms"),
+            ])
     elif args.endpoint == "/v1/completions":
         # TTFO equals TTFT for completions (no reasoning split) and is not
         # displayed; TTFA and audio gaps do not apply to this endpoint.
@@ -1549,10 +1651,13 @@ def print_run_report(run, args, modalities):
             elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",):
                 print_latency_table([("End-to-end", [r["e2e_ms"] for r in pod_results], "ms")])
             elif args.endpoint == "/v1/audio/speech":
-                print_latency_table([
-                    ("TTFA", [r["ttfa_ms"] for r in pod_results if r["ttfa_ms"] is not None], "ms"),
-                    ("End-to-end", [r["e2e_ms"] for r in pod_results], "ms"),
-                ])
+                if args.speech_stream:
+                    print_latency_table([
+                        ("TTFA", [r["ttfa_ms"] for r in pod_results if r["ttfa_ms"] is not None], "ms"),
+                        ("End-to-end", [r["e2e_ms"] for r in pod_results], "ms"),
+                    ])
+                else:
+                    print_latency_table([("End-to-end", [r["e2e_ms"] for r in pod_results], "ms")])
             else:
                 print_latency_table([
                     ("TTFT", [r["ttft_ms"] for r in pod_results if r["ttft_ms"] is not None], "ms"),
@@ -1600,8 +1705,14 @@ def print_run_report(run, args, modalities):
         print("  Content verification checks the PNG signature and parses the IHDR header;")
         print("  it does not prove the image is complete or decodable.")
     elif args.endpoint == "/v1/audio/speech":
-        print("  TTFA and audio chunk gaps are client-observed from streamed SSE events.")
-        print("  Audio chunk gaps are a streaming proxy, not token-level ITL.")
+        print("  Speech output is " + ("streaming" if args.speech_stream else "non-streaming") + "; latency covers the HTTP request and response validation.")
+        if args.speech_stream:
+            print("  TTFA and audio chunk gaps are client-observed from streamed SSE events.")
+            print("  Audio chunk gaps are a streaming proxy, not token-level ITL.")
+        else:
+            print("  The response is a complete audio body; TTFA and audio chunk gaps do not")
+            print("  apply (no incremental delivery). A nonempty audio body by Content-Type")
+            print("  or signature is required; audio content itself is never judged.")
     elif args.endpoint == "/v1/completions":
         print("  Text completions are streaming; TTFT and text chunk gaps are client-observed.")
         print("  Text chunk gaps approximate ITL; TPOT is an estimate because streamed chunks")
@@ -1672,10 +1783,11 @@ def print_suite_report(runs, args, modalities):
                 print(f"     First transcript p50/p99 {suite_value(run, 'ttft_ms', 'p50')}/{suite_value(run, 'ttft_ms', 'p99')} ms")
             print(f"     E2E p50/p99 {suite_value(run, 'e2e_ms', 'p50')}/{suite_value(run, 'e2e_ms', 'p99')} ms")
         elif args.endpoint == "/v1/audio/speech":
-            print(
-                f"     TTFA p50/p99 {suite_value(run, 'ttfa_ms', 'p50')}/{suite_value(run, 'ttfa_ms', 'p99')} ms  |  "
-                f"audio gap p50/p99 {suite_value(run, 'audio_gap_ms', 'p50')}/{suite_value(run, 'audio_gap_ms', 'p99')} ms"
-            )
+            if args.speech_stream:
+                print(
+                    f"     TTFA p50/p99 {suite_value(run, 'ttfa_ms', 'p50')}/{suite_value(run, 'ttfa_ms', 'p99')} ms  |  "
+                    f"audio gap p50/p99 {suite_value(run, 'audio_gap_ms', 'p50')}/{suite_value(run, 'audio_gap_ms', 'p99')} ms"
+                )
             print(
                 f"     E2E p50/p99 {suite_value(run, 'e2e_ms', 'p50')}/{suite_value(run, 'e2e_ms', 'p99')} ms"
             )
@@ -1728,8 +1840,14 @@ def print_suite_report(runs, args, modalities):
         print("  Image generation is non-streaming; latency is reported only for responses")
         print("  with content-verified PNG output (see the single-run report for details).")
     elif args.endpoint == "/v1/audio/speech":
-        print("  TTFA and audio chunk gaps are client-observed from streamed SSE events.")
-        print("  Audio chunk gaps are a streaming proxy, not token-level ITL.")
+        print("  Speech output is " + ("streaming" if args.speech_stream else "non-streaming") + "; latency covers the HTTP request and response validation.")
+        if args.speech_stream:
+            print("  TTFA and audio chunk gaps are client-observed from streamed SSE events.")
+            print("  Audio chunk gaps are a streaming proxy, not token-level ITL.")
+        else:
+            print("  The response is a complete audio body; TTFA and audio chunk gaps do not")
+            print("  apply (no incremental delivery). A nonempty audio body by Content-Type")
+            print("  or signature is required; audio content itself is never judged.")
     elif args.endpoint == "/v1/completions":
         print("  Text completions are streaming; TTFT and text chunk gaps are client-observed,")
         print("  and TPOT is an estimate (server usage when present, else the optional")
@@ -1774,6 +1892,8 @@ def main():
     parser.add_argument("--audio", type=Path, help="Path to the input audio file for /v1/audio/transcriptions (required for that endpoint). The same audio is sent with every request.")
     parser.add_argument("--language", help="Optional language for /v1/audio/transcriptions (e.g. en); omitted means the model default, often auto-detection.")
     parser.add_argument("--transcription-stream", action="store_true", help="Request streaming transcription output for a complete uploaded audio file.")
+    parser.add_argument("--speech-stream", dest="speech_stream", action=argparse.BooleanOptionalAction, default=True,
+                        help="Delivery mode for /v1/audio/speech: streaming SSE (default) or a complete audio response body with --no-speech-stream.")
     parser.add_argument("--no-usage", action="store_true", help="Omit stream_options.include_usage.")
     parser.add_argument("--max-tokens", type=int, metavar="N", help="Output token cap for /v1/completions and OCR chat requests (default: 64 for both). Sent with every request and recorded with the run; the router can read it for output-load accounting.")
     parser.add_argument("--iterations", "-n", type=int, default=10, help="Total requests for a single run or default suite run.")
@@ -1845,6 +1965,8 @@ def main():
         parser.error("--language applies only to /v1/audio/transcriptions runs")
     if args.transcription_stream and args.endpoint != "/v1/audio/transcriptions":
         parser.error("--transcription-stream applies only to /v1/audio/transcriptions runs")
+    if not args.speech_stream and args.endpoint != "/v1/audio/speech":
+        parser.error("--no-speech-stream applies only to /v1/audio/speech runs")
     if args.documents_file and args.endpoint != "/v1/rerank":
         parser.error("--documents-file applies only to /v1/rerank runs")
     if args.max_tokens is not None and args.endpoint != "/v1/completions" and not ocr_chat:
@@ -1966,6 +2088,15 @@ def main():
                 "language": args.language,
                 "transcription_hints": [prompt for prompt in prompts if prompt],
                 "transcription_stream": args.transcription_stream,
+            })
+        if args.endpoint == "/v1/audio/speech":
+            # Delivery mode, so imported CLI reports carry the same provenance
+            # as dashboard runs and Compare can check it.
+            payload.update({
+                "model": args.model,
+                "endpoint": endpoint_url(args.url, args.endpoint),
+                "modalities": modalities,
+                "speech_stream": args.speech_stream,
             })
         if args.endpoint == "/v1/completions":
             # Effective prompt sequence and token cap, so imported CLI reports

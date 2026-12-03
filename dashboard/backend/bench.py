@@ -48,6 +48,9 @@ class RunParams(BaseModel):
     image_size: Optional[str] = None  # image endpoints; None = server default
     language: Optional[str] = None  # /v1/audio/transcriptions; None = model default
     transcription_stream: bool = False
+    # /v1/audio/speech delivery mode: True = streaming SSE (the tool's
+    # default), False = complete audio response body.
+    speech_stream: bool = True
     # /v1/completions and OCR chat output token cap; None = the script's
     # pinned default. Always sent and recorded, never a silent server default.
     max_tokens: Optional[int] = Field(default=None, ge=1)
@@ -86,6 +89,8 @@ class RunParams(BaseModel):
             raise ValueError("workload applies only to /v1/chat/completions runs")
         if self.transcription_stream and self.endpoint != "/v1/audio/transcriptions":
             raise ValueError("transcription_stream applies only to transcription runs")
+        if not self.speech_stream and self.endpoint != "/v1/audio/speech":
+            raise ValueError("speech_stream applies only to /v1/audio/speech runs")
         if self.max_tokens is not None and self.endpoint != "/v1/completions" and not ocr_chat:
             raise ValueError("max_tokens applies only to /v1/completions and OCR chat runs")
         if ocr_chat and (self.voice or self.audio_format):
@@ -177,6 +182,10 @@ class RunParams(BaseModel):
             argv += ["--language", self.language.strip()]
         if self.transcription_stream:
             argv.append("--transcription-stream")
+        # Streaming is the script's default; only the non-streaming choice
+        # needs a flag.
+        if self.endpoint == "/v1/audio/speech" and not self.speech_stream:
+            argv.append("--no-speech-stream")
         if self.voice and self.endpoint in ("/v1/audio/speech", "/v1/chat/completions"):
             argv += ["--voice", self.voice]
         if self.audio_format and self.endpoint in ("/v1/audio/speech", "/v1/chat/completions"):

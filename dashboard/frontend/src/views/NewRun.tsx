@@ -155,6 +155,7 @@ export default function NewRun() {
   const [audioFile, setAudioFile] = useState<File | null>(null)
   const [language, setLanguage] = useState(draft.language ?? '')
   const [transcriptionStream, setTranscriptionStream] = useState(draft.transcriptionStream === true)
+  const [speechStream, setSpeechStream] = useState(draft.speechStream !== false)
 
   const [sessionLength, setSessionLength] = useState(
     typeof draft.sessionLength === 'number' ? draft.sessionLength : 0,
@@ -307,6 +308,7 @@ export default function NewRun() {
       imageSize,
       language,
       transcriptionStream,
+      speechStream,
       sessionLength,
       sessionHeader,
       eppScores,
@@ -318,7 +320,7 @@ export default function NewRun() {
   }, [
     endpoint, model, url, namespace, eppDeployment, eppContainer, series,
     selectedProfiles, loads, promptMode, prompts, promptsMulti, modalities,
-    tokenizer, maxTokens, ocrMaxTokens, chatWorkload, documentsText, voice, audioFormat, imageSize, language, transcriptionStream,
+    tokenizer, maxTokens, ocrMaxTokens, chatWorkload, documentsText, voice, audioFormat, imageSize, language, transcriptionStream, speechStream,
     sessionLength, sessionHeader, eppScores, noBackendLookup, gatewayWait,
     eppWait, timeoutSeconds,
   ])
@@ -424,6 +426,7 @@ export default function NewRun() {
       params.language = language.trim()
     }
     if (endpoint === '/v1/audio/transcriptions') params.transcription_stream = transcriptionStream
+    if (endpoint === '/v1/audio/speech') params.speech_stream = speechStream
     if (endpoint === '/v1/audio/speech' && voice.trim()) params.voice = voice.trim()
     if (endpoint === '/v1/audio/speech' && audioFormat.trim()) params.audio_format = audioFormat.trim()
     if (endpoint === '/v1/chat/completions' && !isOcr && voice.trim()) params.voice = voice.trim()
@@ -842,6 +845,24 @@ export default function NewRun() {
             <input type="text" value={audioFormat} onChange={(e) => setAudioFormat(e.target.value)} placeholder="pcm" />
           </div>
           </>}
+          {endpoint === '/v1/audio/speech' && (
+          <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            <legend style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', marginBottom: 4 }}>
+              Speech output
+              <HelpHint text="Delivery mode for the generated audio: streaming SSE events (TTFA and chunk gaps are measured) or a complete audio body in one response (end-to-end only). A 200 response that is not audio fails rather than entering latency samples; audio content itself is never judged." />
+            </legend>
+            <div style={{ display: 'flex', gap: 20 }}>
+              <label className="check">
+                <input type="radio" name="speech-output" checked={speechStream} onChange={() => setSpeechStream(true)} />
+                Streaming
+              </label>
+              <label className="check">
+                <input type="radio" name="speech-output" checked={!speechStream} onChange={() => setSpeechStream(false)} />
+                Non-streaming
+              </label>
+            </div>
+          </fieldset>
+          )}
           {(endpoint === '/v1/images/generations' || endpoint === '/v1/images/edits') && (
           <div>
             <label>

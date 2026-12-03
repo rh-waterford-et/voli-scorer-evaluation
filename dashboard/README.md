@@ -180,6 +180,22 @@ other endpoints.
   rerank token-load ranking cannot be attributed to that scorer on this
   path. The label is advisory like all caveats; evaluate replica selection
   with active-request or queue metrics instead.
+- `/v1/audio/speech` generates speech from a prompt. The default streaming
+  mode reports TTFA, audio chunk gaps and end-to-end latency; the form's
+  Speech output setting (or `--no-speech-stream` on the CLI) selects
+  non-streaming delivery — the request omits the streaming fields and the
+  response is one complete audio body, so only end-to-end latency is
+  reported. A non-streaming response must be a nonempty audio body, by
+  `audio/*` Content-Type or a recognized signature (raw PCM has no
+  signature and relies on the Content-Type), so a 200 HTML page or an
+  unexpected SSE stream fails rather than entering latency samples. The
+  declared Content-Type names the format — signature sniffing only backs a
+  missing or generic type, so valid PCM starting with mp3-like sync bytes
+  is never mislabeled — and a WAV with zero audio frames fails like an
+  empty body; audio content itself is never judged. Token usage is read
+  from the non-streaming response headers when the server sends them. The
+  delivery mode is recorded with every run, and Compare blocks winner
+  highlighting across streaming and non-streaming speech runs.
 - `/v1/images/generations` and `/v1/images/edits` request one image and
   report end-to-end latency. Only base64 PNG responses with a valid header
   count towards latency; other recognized formats and URL-only responses are
