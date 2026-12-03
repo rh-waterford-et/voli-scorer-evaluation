@@ -100,11 +100,15 @@ class ResolveBackendsTests(unittest.TestCase):
         self.assertEqual(results[0]["pod"], "ns/pod-a-1234567890-abcde")
         self.assertEqual(results[1]["pod"], "ns/pod-a-1234567890-abcde")
         self.assertEqual(results[0]["backend_source"], "Gateway access log")
-        # The failure is reported once for the failing pod, naming it.
+        # The failure is reported once for the failing pod, naming it, and
+        # stops after the oc error: an unreadable log does not mean the
+        # request lost attribution (the response header can still identify
+        # the backend).
         lines = [line for line in stderr.splitlines() if "gateway-b" in line]
-        self.assertEqual(len(lines), 1)
-        self.assertIn("could not read logs of Gateway pod gateway-b", lines[0])
-        self.assertIn("oc exited 1", lines[0])
+        self.assertEqual(
+            lines,
+            ["Backend lookup: could not read logs of Gateway pod gateway-b: oc exited 1"],
+        )
 
     def test_all_gateways_fail_reports_each_once(self):
         results = [{"iteration": 1}]

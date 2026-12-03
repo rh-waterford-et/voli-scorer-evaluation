@@ -1284,9 +1284,12 @@ def resolve_backends(args, results, run_id, since_time, ip_to_pod, gateway_pods)
             break
         time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
     for gateway_pod, error in failed.items():
+        # Factual and minimal: the logs were unreadable, nothing more. The
+        # backend can still be identified by other means (e.g. the response
+        # header), so the message must not claim the requests lost
+        # attribution.
         print(
-            f"Backend lookup: could not read logs of Gateway pod {gateway_pod}: {error}; "
-            "requests served only by it remain without backend attribution.",
+            f"Backend lookup: could not read logs of Gateway pod {gateway_pod}: {error}",
             file=sys.stderr,
         )
     for result in results:
