@@ -1,6 +1,6 @@
 {
-  "verified_as_of": "2026-12-02",
-  "note": "Source review on 2026-11-23: llm-d-router v1.0.0 and main at 8f372a856464be9cf6fb009b6b433d43af531ddb; related vLLM-Omni and latency-predictor main. /v1/completions entries added 2026-12-01 from a source review of main at 3d81f830cbfce467add911fd0e5ab9345c0765bf: the OpenAI parser claims completions (a long-supported path), reading prompt, model, the max_tokens output cap and stream mode, and both the estimate backend (prompt text pseudo-tokens) and the vLLM render backend (including token-ID arrays) tokenize it. /v1/rerank entries added the same day from the same review: the OpenAI parser does not claim any rerank path, so the default parser list forwards rerank requests through passthrough-parser without interpretation. Only token-load-scorer carries status diagnostic for this endpoint — the workload's query and document sizes provably cannot influence it, so a rerank token-load ranking cannot be attributed to that scorer. The other request-derived scorers carry warnings: their specific claims (predictions, cache affinity, fit) are unsupported on the passthrough path, but they either fall back to a composite, degrade to spreading, or have no effect — a profile-level result can still be useful when another scorer or fallback influenced the pick. Diagnostics are advisory labels like warnings — they never suppress comparisons; they state that a latency difference cannot demonstrate the diagnostic scorer's effect on this path. OCR chat-workload entries added 2026-12-02 from the llm-d multimodal token-estimation documentation and the Gemma 4 model card: image-bearing chat requests carry per-image placeholder tokens from the EPP token producer (static fixed budget for Gemma 4, dynamic dimension-based for Qwen-VL, the model processor's exact tokens under the vLLM render backend), and approximate prefix matching can match different images with identical placeholder spans while precise routing keys on media content hashes. These entries are workload-conditional (workloads: ocr) and advisory; the deployed token-producer regime and image-token contribution are deployment-validation items, not dashboard checks. The dashboard does not verify router versions, signals, backend cache hits or predictor health. Checks use current configuration, not a historical run snapshot.",
+  "verified_as_of": "2026-12-03",
+  "note": "Source review on 2026-11-23: llm-d-router v1.0.0 and main at 8f372a856464be9cf6fb009b6b433d43af531ddb; related vLLM-Omni and latency-predictor main. /v1/completions entries added 2026-12-01 from a source review of main at 3d81f830cbfce467add911fd0e5ab9345c0765bf: the OpenAI parser claims completions (a long-supported path), reading prompt, model, the max_tokens output cap and stream mode, and both the estimate backend (prompt text pseudo-tokens) and the vLLM render backend (including token-ID arrays) tokenize it. /v1/rerank entries added the same day from the same review: the OpenAI parser does not claim any rerank path, so the default parser list forwards rerank requests through passthrough-parser without interpretation. Only token-load-scorer carries status diagnostic for this endpoint — the workload's query and document sizes provably cannot influence it, so a rerank token-load ranking cannot be attributed to that scorer. The other request-derived scorers carry warnings: their specific claims (predictions, cache affinity, fit) are unsupported on the passthrough path, but they either fall back to a composite, degrade to spreading, or have no effect — a profile-level result can still be useful when another scorer or fallback influenced the pick. Diagnostics are advisory labels like warnings — they never suppress comparisons; they state that a latency difference cannot demonstrate the diagnostic scorer's effect on this path. OCR chat-workload entries added 2026-12-02 from the llm-d multimodal token-estimation documentation and the Gemma 4 model card: image-bearing chat requests carry per-image placeholder tokens from the EPP token producer (static fixed budget for Gemma 4, dynamic dimension-based for Qwen-VL, the model processor's exact tokens under the vLLM render backend), and approximate prefix matching can match different images with identical placeholder spans while precise routing keys on media content hashes. These entries are workload-conditional (workloads: ocr) and advisory; the deployed token-producer regime and image-token contribution are deployment-validation items, not dashboard checks. The dashboard does not verify router versions, signals, backend cache hits or predictor health. Checks use current configuration, not a historical run snapshot. /v1/audio/translations entries added 2026-12-03 from a direct source check of llm-d-router main at cee398ffe8a1d64ca8d05ca2ef2ba984b221931c, the openai.go file's last touching commit (pkg/epp/framework/plugins/requesthandling/parsers/openai/openai.go): the OpenAI parser claims both audio/transcriptions and audio/translations and dispatches them through one multipart parser (model, prompt and stream scalars; the file part as UploadedMedia), so every transcription caveat applies to the translation route verbatim. Cluster validation of the deployed revision is still pending.",
   "scorers": {
     "latency-scorer": {
       "requirements": [
@@ -56,11 +56,12 @@
         },
         {
           "endpoints": [
-            "/v1/audio/transcriptions"
+            "/v1/audio/transcriptions",
+            "/v1/audio/translations"
           ],
           "status": "warning",
           "reason": "Check that the predictor is running, trained and producing predictions for this workload.",
-          "details": "v1.0.0 falls through to passthrough. Main with PR #3964 (merged November 16) parses multipart audio and estimates duration-based input via the estimate backend; the vLLM render backend does not handle this body. Verify deployed parser, producer, predictor samples and whether streaming observations represent transcript latency."
+          "details": "v1.0.0 falls through to passthrough. Main with PR #3964 (merged November 16) parses multipart audio and estimates duration-based input via the estimate backend; the vLLM render backend does not handle this body. Verify deployed parser, producer, predictor samples and whether streaming observations represent output-text latency."
         },
         {
           "endpoints": [
@@ -86,7 +87,8 @@
             "/v1/embeddings",
             "/v1/images/generations",
             "/v1/images/edits",
-            "/v1/audio/transcriptions"
+            "/v1/audio/transcriptions",
+            "/v1/audio/translations"
           ],
           "status": "warning",
           "reason": "Check that the predictor is running, trained and producing predictions for this workload.",
@@ -130,11 +132,12 @@
         },
         {
           "endpoints": [
-            "/v1/audio/transcriptions"
+            "/v1/audio/transcriptions",
+            "/v1/audio/translations"
           ],
           "status": "warning",
           "reason": "Check the request token producer and whether the backend actually reuses this cache.",
-          "details": "v1.0.0 supplies no transcription input via the default passthrough parser. Main with merged PR #3964 and the estimate backend supplies audio pseudo-tokens and a media hash for approximate matching. This does not establish precise KV-event matching or actual repeated-audio backend cache reuse."
+          "details": "v1.0.0 supplies no speech-to-text input via the default passthrough parser. Main with merged PR #3964 and the estimate backend supplies audio pseudo-tokens and a media hash for approximate matching. This does not establish precise KV-event matching or actual repeated-audio backend cache reuse."
         },
         {
           "endpoints": [
@@ -201,7 +204,8 @@
         },
         {
           "endpoints": [
-            "/v1/audio/transcriptions"
+            "/v1/audio/transcriptions",
+            "/v1/audio/translations"
           ],
           "status": "warning",
           "reason": "Check the token estimate and endpoint length ranges for this workload.",
@@ -261,7 +265,8 @@
         },
         {
           "endpoints": [
-            "/v1/audio/transcriptions"
+            "/v1/audio/transcriptions",
+            "/v1/audio/translations"
           ],
           "status": "warning",
           "reason": "Input is estimated. Check whether the deployed router and producer support this workload.",
@@ -291,7 +296,8 @@
             "/v1/embeddings",
             "/v1/images/generations",
             "/v1/images/edits",
-            "/v1/audio/transcriptions"
+            "/v1/audio/transcriptions",
+            "/v1/audio/translations"
           ],
           "status": "warning",
           "reason": "Input load may stop being counted after the first response. Check the output-estimation setting.",
@@ -346,7 +352,8 @@
         },
         {
           "endpoints": [
-            "/v1/audio/transcriptions"
+            "/v1/audio/transcriptions",
+            "/v1/audio/translations"
           ],
           "status": "warning",
           "reason": "Check prefix-match data; without it, requests are treated as cold.",
@@ -415,7 +422,8 @@
         },
         {
           "endpoints": [
-            "/v1/audio/transcriptions"
+            "/v1/audio/transcriptions",
+            "/v1/audio/translations"
           ],
           "status": "warning",
           "reason": "Check media features and whether the backend actually reuses its encoder cache.",
@@ -441,7 +449,8 @@
             "/v1/embeddings",
             "/v1/images/generations",
             "/v1/images/edits",
-            "/v1/audio/transcriptions"
+            "/v1/audio/transcriptions",
+            "/v1/audio/translations"
           ],
           "status": "warning",
           "reason": "Check that EPP receives a useful KV-cache metric for the relevant stage.",

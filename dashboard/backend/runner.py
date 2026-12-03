@@ -292,7 +292,7 @@ class RunManager:
         if params.endpoint == "/v1/images/edits" and not params.input_file:
             # The upload is stored only when the run is started.
             params = params.model_copy(update={"input_file": "YOUR_IMAGE_PATH"})
-        if params.endpoint == "/v1/audio/transcriptions" and not params.input_file:
+        if params.endpoint in ("/v1/audio/transcriptions", "/v1/audio/translations") and not params.input_file:
             params = params.model_copy(update={"input_file": "YOUR_AUDIO_PATH"})
         if (params.endpoint == "/v1/chat/completions" and params.workload == "ocr"
                 and not params.input_file):

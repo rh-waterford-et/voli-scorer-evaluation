@@ -1,8 +1,13 @@
 import type { RunDetail } from './types'
 
+// Speech-to-text runs — transcription or translation. Same machinery and
+// confounders (input audio, hints, output mode); the routes stay distinct,
+// so a transcriptions run never compares equal to a translations run.
 export function isTranscription(detail: RunDetail): boolean {
   return detail.params?.endpoint === '/v1/audio/transcriptions' ||
-    (detail.results?.endpoint ?? '').includes('/v1/audio/transcriptions')
+    detail.params?.endpoint === '/v1/audio/translations' ||
+    (detail.results?.endpoint ?? '').includes('/v1/audio/transcriptions') ||
+    (detail.results?.endpoint ?? '').endsWith('/v1/audio/translations')
 }
 
 export function transcriptionModeState(details: RunDetail[]): { mismatch: boolean; unknown: boolean } {

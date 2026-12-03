@@ -13,7 +13,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
-ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/rerank")
+ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank")
 
 
 class LoadSetting(BaseModel):
@@ -26,7 +26,7 @@ class LoadSetting(BaseModel):
 class RunParams(BaseModel):
     """Benchmark parameters; mirrors the stream_metrics.py flags we expose."""
 
-    endpoint: Literal["/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/rerank"] = "/v1/audio/speech"
+    endpoint: Literal["/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank"] = "/v1/audio/speech"
     model: str = Field(default="qwen3-tts", min_length=1)
     url: str = Field(default="http://10.6.62.51:31670", min_length=1)
     # Required: the caller picks profiles explicitly. "default" is a valid
@@ -46,7 +46,7 @@ class RunParams(BaseModel):
     voice: Optional[str] = None
     audio_format: Optional[str] = None
     image_size: Optional[str] = None  # image endpoints; None = server default
-    language: Optional[str] = None  # /v1/audio/transcriptions; None = model default
+    language: Optional[str] = None  # /v1/audio/transcriptions only; translations take none
     transcription_stream: bool = False
     # /v1/audio/speech delivery mode: True = streaming SSE (the tool's
     # default), False = complete audio response body.
@@ -87,10 +87,12 @@ class RunParams(BaseModel):
         ocr_chat = self.endpoint == "/v1/chat/completions" and self.workload == "ocr"
         if self.workload is not None and self.endpoint != "/v1/chat/completions":
             raise ValueError("workload applies only to /v1/chat/completions runs")
-        if self.transcription_stream and self.endpoint != "/v1/audio/transcriptions":
-            raise ValueError("transcription_stream applies only to transcription runs")
+        if self.transcription_stream and self.endpoint not in ("/v1/audio/transcriptions", "/v1/audio/translations"):
+            raise ValueError("transcription_stream applies only to transcription and translation runs")
         if not self.speech_stream and self.endpoint != "/v1/audio/speech":
             raise ValueError("speech_stream applies only to /v1/audio/speech runs")
+        if self.language and self.endpoint == "/v1/audio/translations":
+            raise ValueError("language is supported by this tool only for transcription runs")
         if self.max_tokens is not None and self.endpoint != "/v1/completions" and not ocr_chat:
             raise ValueError("max_tokens applies only to /v1/completions and OCR chat runs")
         if ocr_chat and (self.voice or self.audio_format):
@@ -176,7 +178,7 @@ class RunParams(BaseModel):
             argv += ["--size", self.image_size.strip()]
         if self.input_file and self.endpoint == "/v1/images/edits":
             argv += ["--image", self.input_file]
-        if self.input_file and self.endpoint == "/v1/audio/transcriptions":
+        if self.input_file and self.endpoint in ("/v1/audio/transcriptions", "/v1/audio/translations"):
             argv += ["--audio", self.input_file]
         if self.language and self.endpoint == "/v1/audio/transcriptions":
             argv += ["--language", self.language.strip()]

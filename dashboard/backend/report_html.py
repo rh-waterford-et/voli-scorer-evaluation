@@ -161,7 +161,7 @@ def resolve_workload(params: dict, results: dict, route: Optional[str]) -> Optio
 
 def _endpoint_flags(route: Optional[str]) -> dict:
     return {
-        "transcription": route == "/v1/audio/transcriptions",
+        "transcription": route in ("/v1/audio/transcriptions", "/v1/audio/translations"),
         "completions": route == "/v1/completions",
         "rerank": route == "/v1/rerank",
         "speech": route == "/v1/audio/speech",
@@ -718,7 +718,8 @@ def _header_panel(detail: dict, params: dict, results: dict, route: Optional[str
         lines.append(f'documents <code>{len(results["rerank_documents"])}</code>')
     if flags["transcription"]:
         stream = results.get("transcription_stream", params.get("transcription_stream"))
-        lines.append(f'transcription <code>{"streaming" if stream else ("batch" if stream is not None else "unknown")}</code>')
+        noun = "translation" if route == "/v1/audio/translations" else "transcription"
+        lines.append(f'{noun} <code>{"streaming" if stream else ("batch" if stream is not None else "unknown")}</code>')
     if flags["speech"]:
         # Missing field means streaming: every pre-mode-field speech run was.
         stream = results.get("speech_stream", params.get("speech_stream"))

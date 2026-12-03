@@ -331,11 +331,12 @@ class RunStore:
                 "/v1/images/generations": ["image"],
                 "/v1/images/edits": ["image"],
                 "/v1/audio/transcriptions": ["transcription"],
+                "/v1/audio/translations": ["transcription"],
             }.get(params.get("endpoint"), [])
         image_size = image_size or params.get("image_size")
         if params.get("endpoint") == "/v1/images/edits":
             edit_image = edit_image or params.get("input_info")
-        elif params.get("endpoint") == "/v1/audio/transcriptions":
+        elif params.get("endpoint") in ("/v1/audio/transcriptions", "/v1/audio/translations"):
             transcribe_audio = transcribe_audio or params.get("input_info")
         elif params.get("endpoint") == "/v1/chat/completions" and params.get("workload") == "ocr":
             workload = workload or params.get("workload")

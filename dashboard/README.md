@@ -213,8 +213,31 @@ other endpoints.
   streaming mode. Streaming supports transcript-text events and vLLM's
   chat-shaped transcription events; validate the target server and gateway.
   A single returned text event does not establish incremental delivery.
+- `/v1/audio/translations` is the same speech-to-text machinery on the
+  translation route (mainline vLLM serves it for any transcription-capable
+  model; EPP's OpenAI parser dispatches both paths through one multipart
+  parser). Same request shape, metrics, validation and comparison rules —
+  except that no `language` field is sent, a tool choice for the
+  Whisper-to-English workload: vLLM's translations API accepts `language`
+  and `to_language` extensions (some models require them), but the tool
+  omits both, and the CLI and the form reject `--language` for
+  translations. The prompt is an optional translation hint. Streaming mode emits
+  `translation.chunk` events with `choices[].delta.content`, handled by the
+  existing chat-shaped parser. Example model: `openai/whisper-large-v3`
+  (editable); a non-English clip is the honest smoke test. Translations runs
+  compare only with translations runs (distinct route), and the scorer
+  caveats mirror the transcription entries.
 
   CLI example (add `--epp-scores` when EPP decision logging is configured):
+
+  ```bash
+  python scripts/stream_metrics.py --endpoint /v1/audio/translations \
+    --url http://gateway:8000 --model openai/whisper-large-v3 \
+    --audio clip-french.wav --profile PROFILE --run 20x2 \
+    --output-json result.json
+  ```
+
+  Transcription example (streaming output):
 
   ```bash
   python scripts/stream_metrics.py --endpoint /v1/audio/transcriptions \

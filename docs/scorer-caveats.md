@@ -42,6 +42,19 @@ so it cannot establish a pre-routing signal. Parser support (PR #1361) is
 closed unmerged; 3.7 reranker body-based routing is planned at the Praxis
 gateway, not EPP.
 
+`/v1/audio/translations` entries were added on December 3, 2026 from a
+direct source check of llm-d-router `main`
+(`pkg/epp/framework/plugins/requesthandling/parsers/openai/openai.go`, last
+touching commit `cee398ffe8a1d64ca8d05ca2ef2ba984b221931c`, November 30): the
+OpenAI parser claims both `audio/transcriptions` and `audio/translations`
+and dispatches them through one multipart parser — the same `model`,
+`prompt` and `stream` scalars, the `file` part captured as `UploadedMedia`
+for input-cost estimation. Every transcription caveat therefore applies to
+the translation route verbatim, and the entries simply list both endpoints.
+The tool omits `language` and `to_language` for its Whisper-to-English
+workload. Cluster validation of the deployed
+router revision is still pending, like transcriptions.
+
 OCR chat-workload entries were added on December 2, 2026 from the llm-d
 multimodal token-estimation documentation and the Gemma 4 model card. OCR is
 a **workload** of `/v1/chat/completions` (one inline image plus an

@@ -54,7 +54,7 @@ class PromptDefaultTests(unittest.TestCase):
     def test_map_covers_all_non_transcription_endpoints(self):
         self.assertEqual(
             set(metrics.PROMPT_DEFAULTS),
-            set(metrics.ENDPOINTS) - {"/v1/audio/transcriptions"},
+            set(metrics.ENDPOINTS) - set(metrics.TRANSCRIPTION_ENDPOINTS),
         )
         # Established default preserved for comparability with past runs.
         self.assertEqual(

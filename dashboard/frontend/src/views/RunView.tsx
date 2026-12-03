@@ -299,6 +299,8 @@ export default function RunView() {
       params?.endpoint ??
       (detail.results.endpoint?.includes('/v1/audio/transcriptions')
         ? '/v1/audio/transcriptions'
+        : detail.results.endpoint?.endsWith('/v1/audio/translations')
+        ? '/v1/audio/translations'
         : detail.results.endpoint?.includes('/v1/images/edits')
         ? '/v1/images/edits'
         : detail.results.endpoint?.includes('/v1/images/generations')
@@ -377,7 +379,9 @@ export default function RunView() {
   }, [logLines])
 
   const runs = detail?.results?.runs ?? []
-  const isTranscription = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').includes('/v1/audio/transcriptions')
+  const endpointString = detail?.results?.endpoint ?? detail?.params?.endpoint ?? ''
+  const isTranscription = endpointString.includes('/v1/audio/transcriptions') ||
+    endpointString.endsWith('/v1/audio/translations')
   // Completions have no reasoning split, so TTFO always equals TTFT; hide the
   // duplicate column rather than showing it twice.
   const isCompletions = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/completions')
@@ -570,7 +574,7 @@ export default function RunView() {
               {isRerank && detail.results.rerank_documents != null && (
                 <> · documents <code>{detail.results.rerank_documents.length}</code></>
               )}
-              {isTranscription && <> · transcription <code>{(detail.results.transcription_stream ?? params?.transcription_stream) == null ? 'unknown' : (detail.results.transcription_stream ?? params?.transcription_stream) ? 'streaming' : 'batch'}</code></>}
+              {isTranscription && <> · {endpointString.endsWith('/v1/audio/translations') ? 'translation' : 'transcription'} <code>{(detail.results.transcription_stream ?? params?.transcription_stream) == null ? 'unknown' : (detail.results.transcription_stream ?? params?.transcription_stream) ? 'streaming' : 'batch'}</code></>}
               {isSpeech && <> · speech <code>{(detail.results.speech_stream ?? params?.speech_stream) === false ? 'non-streaming' : 'streaming'}</code></>}
             </>
           )}

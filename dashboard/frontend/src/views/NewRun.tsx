@@ -26,6 +26,7 @@ const MODEL_PLACEHOLDERS = {
   '/v1/images/generations': 'e.g. flux-2',
   '/v1/images/edits': 'e.g. flux-2',
   '/v1/audio/transcriptions': 'e.g. nemotron-transcribe',
+  '/v1/audio/translations': 'e.g. openai/whisper-large-v3',
   '/v1/rerank': 'e.g. Qwen/Qwen3-Reranker-0.6B',
 }
 
@@ -71,6 +72,7 @@ export default function NewRun() {
     | '/v1/images/generations'
     | '/v1/images/edits'
     | '/v1/audio/transcriptions'
+    | '/v1/audio/translations'
     | '/v1/rerank'
   const [endpoint, setEndpoint] = useState<RunEndpoint>(draft.endpoint ?? '/v1/chat/completions')
   const [model, setModel] = useState(draft.model ?? '')
@@ -425,7 +427,7 @@ export default function NewRun() {
     if (endpoint === '/v1/audio/transcriptions' && language.trim()) {
       params.language = language.trim()
     }
-    if (endpoint === '/v1/audio/transcriptions') params.transcription_stream = transcriptionStream
+    if (endpoint === '/v1/audio/transcriptions' || endpoint === '/v1/audio/translations') params.transcription_stream = transcriptionStream
     if (endpoint === '/v1/audio/speech') params.speech_stream = speechStream
     if (endpoint === '/v1/audio/speech' && voice.trim()) params.voice = voice.trim()
     if (endpoint === '/v1/audio/speech' && audioFormat.trim()) params.audio_format = audioFormat.trim()
@@ -467,8 +469,8 @@ export default function NewRun() {
     if (endpoint === '/v1/images/edits' && !imageFile) {
       return 'An input image is required for /v1/images/edits runs.'
     }
-    if (endpoint === '/v1/audio/transcriptions' && !audioFile) {
-      return 'An audio file is required for /v1/audio/transcriptions runs.'
+    if ((endpoint === '/v1/audio/transcriptions' || endpoint === '/v1/audio/translations') && !audioFile) {
+      return `An audio file is required for ${endpoint} runs.`
     }
     if (sessionLength === 1) return 'Session length must be 0 (off) or at least 2.'
     return null
@@ -504,7 +506,7 @@ export default function NewRun() {
       const result = await api.createRun(
         { name: name || null, series: series.trim() || null, params: buildParams() },
         endpoint === '/v1/images/edits' ? imageFile
-          : endpoint === '/v1/audio/transcriptions' ? audioFile
+          : endpoint === '/v1/audio/transcriptions' || endpoint === '/v1/audio/translations' ? audioFile
           : (endpoint === '/v1/chat/completions' && chatWorkload === 'ocr') ? ocrImageFile
           : null,
       )
@@ -560,7 +562,7 @@ export default function NewRun() {
               const next = e.target.value as typeof endpoint
               setEndpoint(next)
               if (next !== '/v1/images/edits') setImageFile(null)
-              if (next !== '/v1/audio/transcriptions') setAudioFile(null)
+              if (next !== '/v1/audio/transcriptions' && next !== '/v1/audio/translations') setAudioFile(null)
               if (next !== '/v1/chat/completions') setOcrImageFile(null)
               setPreview(null)
             }}>
@@ -570,6 +572,7 @@ export default function NewRun() {
               <option value="/v1/rerank">/v1/rerank (rerank)</option>
               <option value="/v1/audio/speech">/v1/audio/speech (TTS)</option>
               <option value="/v1/audio/transcriptions">/v1/audio/transcriptions (speech to text)</option>
+              <option value="/v1/audio/translations">/v1/audio/translations (speech translation)</option>
               <option value="/v1/images/generations">/v1/images/generations (image generation)</option>
               <option value="/v1/images/edits">/v1/images/edits (image editing)</option>
             </select>
@@ -882,21 +885,21 @@ export default function NewRun() {
               onChange={(e) => setImageFile(e.target.files?.[0] ?? null)} />
           </div>
           )}
-          {endpoint === '/v1/audio/transcriptions' && (
+          {(endpoint === '/v1/audio/transcriptions' || endpoint === '/v1/audio/translations') && (
           <div>
             <label>
               Audio file (required)
-              <HelpHint text="The audio to transcribe, uploaded with every request (multipart). Stored with the run; its hash is recorded so comparisons can detect different inputs. Duration dominates cost — WAV duration is read from the header when possible. Reusing one file may create warm-cache effects on the server." />
+              <HelpHint text={`The audio to ${endpoint === '/v1/audio/translations' ? 'translate' : 'transcribe'}, uploaded with every request (multipart). Stored with the run; its hash is recorded so comparisons can detect different inputs. Duration dominates cost — WAV duration is read from the header when possible. Reusing one file may create warm-cache effects on the server.`} />
             </label>
             <input type="file" accept="audio/*"
               onChange={(e) => setAudioFile(e.target.files?.[0] ?? null)} />
           </div>
           )}
-          {endpoint === '/v1/audio/transcriptions' && (
+          {(endpoint === '/v1/audio/transcriptions' || endpoint === '/v1/audio/translations') && (
           <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <legend style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', marginBottom: 4 }}>
-              Transcription output
-              <HelpHint text="Upload a complete audio file and measure time to first transcript text and chunk gaps. This is not live microphone input. First-text timing includes upload." />
+              {endpoint === '/v1/audio/translations' ? 'Translation output' : 'Transcription output'}
+              <HelpHint text="Upload a complete audio file and measure time to first output text and chunk gaps. This is not live microphone input. First-text timing includes upload." />
             </legend>
             <div style={{ display: 'flex', gap: 20 }}>
               <label className="check">
@@ -924,7 +927,9 @@ export default function NewRun() {
           <div style={{ marginTop: 12 }}>
             <label>
               Prompt
-              {endpoint === '/v1/audio/transcriptions' ? (
+              {endpoint === '/v1/audio/translations' ? (
+                <HelpHint text="Optional translation hint. Sent only when filled; left empty, no hint is sent. For other endpoints this is the request input." />
+              ) : endpoint === '/v1/audio/transcriptions' ? (
                 <HelpHint text="Optional recognition hint for transcription. Sent only when filled; left empty, no hint is sent. For other endpoints this is the request input." />
               ) : (
                 <HelpHint text="Sent as the input of every request. Each endpoint remembers its own prompt: prefilled with this endpoint's default (the same one the CLI sends when --prompt is omitted), and a custom prompt never carries over to other endpoints. Cleared, the default applies again." />
@@ -935,7 +940,9 @@ export default function NewRun() {
                 promptSlot === OCR_SLOT
                   ? (ocrPromptDefault ?? 'Extract all text from this image.')
                   : promptDefaults[endpoint] ??
-                (endpoint === '/v1/audio/transcriptions'
+                (endpoint === '/v1/audio/translations'
+                  ? 'optional translation hint'
+                  : endpoint === '/v1/audio/transcriptions'
                   ? 'optional recognition hint'
                   : 'Say hello and introduce yourself in one sentence.')
               } />

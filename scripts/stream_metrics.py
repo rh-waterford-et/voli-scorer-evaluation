@@ -60,7 +60,18 @@ def load_profile_scorers():
 PROFILE_SCORERS = load_profile_scorers()
 
 
-ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/rerank")
+ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank")
+
+# The speech-to-text endpoints: same multipart request shape (except that
+# translations take no language field), same response handling, same
+# metrics. One machinery, two routes — EPP's OpenAI parser also serves both
+# paths through one multipart parser.
+TRANSCRIPTION_ENDPOINTS = ("/v1/audio/transcriptions", "/v1/audio/translations")
+
+
+def stt_noun(endpoint):
+    """Display noun for a speech-to-text endpoint (labels and reports)."""
+    return "Translation" if endpoint == "/v1/audio/translations" else "Transcription"
 
 # Output token cap pinned on every /v1/completions request when --max-tokens
 # is omitted. Explicit and recorded, never a silent server default: the cap
@@ -70,8 +81,9 @@ COMPLETIONS_MAX_TOKENS = 64
 # Default request prompt per endpoint, applied when --prompt is omitted.
 # This map is the single source of truth: the dashboard serves it to the
 # run form (GET /api/defaults) so the prefilled value always matches what
-# the CLI would send. /v1/audio/transcriptions is deliberately absent —
-# its prompt is an optional recognition hint and is never defaulted.
+# the CLI would send. The speech-to-text endpoints are deliberately absent
+# — their prompt is an optional recognition/translation hint and is never
+# defaulted.
 PROMPT_DEFAULTS = {
     "/v1/chat/completions": "Say hello and introduce yourself in one sentence.",
     "/v1/completions": "Say hello and introduce yourself in one sentence.",
@@ -506,7 +518,7 @@ def request_body(args, prompt, modalities):
     Called before the request timer starts: E2E covers the HTTP request and
     response validation, not local body construction.
     """
-    if args.endpoint in ("/v1/images/edits", "/v1/audio/transcriptions"):
+    if args.endpoint in ("/v1/images/edits",) + TRANSCRIPTION_ENDPOINTS:
         return multipart_body(args, prompt, modalities)
     return json.dumps(payload_for(args, prompt, modalities)).encode("utf-8"), "application/json"
 
@@ -650,7 +662,7 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
         result["image_format"] = None
         result["image_bytes"] = None
         result["image_dimensions"] = None
-    if args.endpoint == "/v1/audio/transcriptions":
+    if args.endpoint in TRANSCRIPTION_ENDPOINTS:
         result["transcript_chars"] = None
         result["transcript_empty"] = None  # True when a valid response had no text
         result["transcript_format"] = None  # json | text
@@ -661,7 +673,7 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
         result["speech_audio_bytes"] = None
         result["speech_audio_format"] = None
         result["speech_audio_content_type"] = None
-    json_endpoints = ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",)
+    json_endpoints = ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS
     body, body_content_type = request_body(args, prompt, modalities)
     if args.endpoint == "/v1/audio/speech" and not getattr(args, "speech_stream", True):
         accept = "audio/*"
@@ -713,11 +725,12 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                     result["usage"] = document["usage"]
                 result["status"] = "ok"
                 return result
-            if args.endpoint == "/v1/audio/transcriptions":
+            if args.endpoint in TRANSCRIPTION_ENDPOINTS:
+                noun = stt_noun(args.endpoint)
                 media_type = content_type.split(";", 1)[0].strip().lower()
                 if getattr(args, "transcription_stream", False):
                     if media_type != "text/event-stream":
-                        raise RuntimeError(f"expected transcription SSE, got {content_type!r}")
+                        raise RuntimeError(f"expected {noun.lower()} SSE, got {content_type!r}")
                     result["transcript_format"] = "sse"
                     saw_transcription = False
                     for event_name, data, event_time in iter_transcription_events(response):
@@ -727,9 +740,9 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                         try:
                             event = json.loads(data)
                         except json.JSONDecodeError as error:
-                            raise RuntimeError(f"invalid transcription SSE JSON: {data[:160]!r}") from error
+                            raise RuntimeError(f"invalid {noun.lower()} SSE JSON: {data[:160]!r}") from error
                         if not isinstance(event, dict):
-                            raise RuntimeError("invalid transcription SSE event")
+                            raise RuntimeError(f"invalid {noun.lower()} SSE event")
                         event_type = event.get("type") or event_name
                         if event.get("error") or event_type == "error":
                             raise RuntimeError(f"server error: {str(event.get('error') or event.get('message') or event)[:500]}")
@@ -740,12 +753,12 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                             saw_transcription = True
                             piece = event.get("delta")
                             if not isinstance(piece, str):
-                                raise RuntimeError("invalid transcription delta")
+                                raise RuntimeError(f"invalid {noun.lower()} delta")
                         elif event_type == "transcript.text.done":
                             saw_transcription = True
                             final = event.get("text")
                             if not isinstance(final, str):
-                                raise RuntimeError("invalid transcription final text")
+                                raise RuntimeError(f"invalid {noun.lower()} final text")
                             if final and not text_parts:
                                 result["text_times"].append(event_time)
                             text_parts[:] = [final]
@@ -754,10 +767,10 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                             saw_transcription = True
                             for choice in event["choices"]:
                                 if not isinstance(choice, dict) or not isinstance(choice.get("delta"), dict):
-                                    raise RuntimeError("invalid transcription choice")
+                                    raise RuntimeError(f"invalid {noun.lower()} choice")
                                 value = choice["delta"].get("content")
                                 if value is not None and not isinstance(value, str):
-                                    raise RuntimeError("invalid transcription choice text")
+                                    raise RuntimeError(f"invalid {noun.lower()} choice text")
                                 piece += value or ""
                             # A vLLM finish_reason may occur per audio segment;
                             # only [DONE] closes the complete stream.
@@ -765,9 +778,9 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                             result["text_times"].append(event_time)
                             text_parts.append(piece)
                     if not saw_done:
-                        raise RuntimeError("transcription stream closed without a completion event")
+                        raise RuntimeError(f"{noun.lower()} stream closed without a completion event")
                     if not saw_transcription:
-                        raise RuntimeError("transcription stream contained no recognized transcription events")
+                        raise RuntimeError(f"{noun.lower()} stream contained no recognized {noun.lower()} events")
                     transcript = "".join(text_parts)
                     result["transcript_chars"] = len(transcript)
                     result["transcript_empty"] = not transcript.strip()
@@ -777,14 +790,14 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                     try:
                         document = json.loads(response.read())
                     except (ValueError, UnicodeDecodeError) as error:
-                        raise RuntimeError("invalid transcription JSON") from error
+                        raise RuntimeError(f"invalid {noun.lower()} JSON") from error
                     if not isinstance(document, dict):
-                        raise RuntimeError("invalid transcription response: expected an object")
+                        raise RuntimeError(f"invalid {noun.lower()} response: expected an object")
                     if document.get("error"):
                         raise RuntimeError(f"server error: {str(document['error'])[:500]}")
                     transcript = document.get("text")
                     if not isinstance(transcript, str):
-                        raise RuntimeError("invalid transcription response: expected a text field")
+                        raise RuntimeError(f"invalid {noun.lower()} response: expected a text field")
                     if isinstance(document.get("usage"), dict):
                         result["usage"] = document["usage"]
                     result["transcript_format"] = "json"
@@ -794,7 +807,7 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                     try:
                         transcript = response.read().decode("utf-8")
                     except UnicodeDecodeError as error:
-                        raise RuntimeError("invalid transcription text encoding") from error
+                        raise RuntimeError(f"invalid {noun.lower()} text encoding") from error
                     result["transcript_format"] = "text"
                 else:
                     snippet = response.read(1000).decode("utf-8", errors="replace")
@@ -1151,7 +1164,8 @@ def format_ms(value):
     return "n/a" if value is None else f"{value:.1f}"
 
 
-def print_debug_results(results, total):
+def print_debug_results(results, total, endpoint=None):
+    stt_label = "Translation" if endpoint == "/v1/audio/translations" else "Transcript"
     print_section("Per-request details (ms)")
     for result in results:
         pod = result["pod"] or (
@@ -1178,8 +1192,8 @@ def print_debug_results(results, total):
             print(f"    E2E {format_ms(result['e2e_ms'])} ms")
         elif "transcript_chars" in result:
             if result["transcript_chars"] is not None:
-                empty = " (empty transcript)" if result["transcript_empty"] else ""
-                print(f"    Transcript: {result['transcript_chars']} chars, {result['transcript_format']}{empty}")
+                empty = f" (empty {stt_label.lower()})" if result["transcript_empty"] else ""
+                print(f"    {stt_label}: {result['transcript_chars']} chars, {result['transcript_format']}{empty}")
                 if not result["transcript_empty"]:
                     preview = (result["text"] or "").replace("\n", " ")[:60]
                     print(f"    Text: {preview!r}")
@@ -1485,7 +1499,7 @@ def collect_run(args, tokenizer, modalities, prompts, profile, scorer, iteration
     if args.endpoint in IMAGE_ENDPOINTS:
         run["validated_responses"] = len(latency_valid)
         run["unverified_responses"] = len(valid) - len(latency_valid)
-    if args.endpoint == "/v1/audio/transcriptions":
+    if args.endpoint in TRANSCRIPTION_ENDPOINTS:
         run["empty_transcripts"] = len(valid) - len(latency_valid)
     if score_summary is not None:
         run["epp_scores"] = score_summary
@@ -1506,7 +1520,7 @@ def print_run_report(run, args, modalities):
         "Embedding results" if args.endpoint == "/v1/embeddings"
         else "Image edit results" if args.endpoint == "/v1/images/edits"
         else "Image generation results" if args.endpoint == "/v1/images/generations"
-        else "Transcription results" if args.endpoint == "/v1/audio/transcriptions"
+        else f"{stt_noun(args.endpoint)} results" if args.endpoint in TRANSCRIPTION_ENDPOINTS
         else "Rerank results" if args.endpoint == "/v1/rerank"
         else "Text completion results" if args.endpoint == "/v1/completions"
         else "OCR results" if args.endpoint == "/v1/chat/completions" and args.workload == "ocr"
@@ -1535,7 +1549,7 @@ def print_run_report(run, args, modalities):
         if dimensions:
             describe += f", {dimensions[0]}x{dimensions[1]} px"
         print(f"  Input image:  {edit_image.get('name')} ({describe}, sha256 {edit_image.get('sha256', '')[:12]}…)")
-    if args.endpoint == "/v1/audio/transcriptions":
+    if args.endpoint in TRANSCRIPTION_ENDPOINTS:
         audio = {key: value for key, value in (args.transcribe_audio or {}).items() if key != "data"}
         describe = f"{audio.get('format') or 'unknown format'}, {audio.get('bytes')} bytes"
         if audio.get("duration_seconds") is not None:
@@ -1549,10 +1563,11 @@ def print_run_report(run, args, modalities):
             f"{run['unverified_responses']} unverified, "
             f"{len(failures)} failed, {len(missing)} missing requested output"
         )
-    elif args.endpoint == "/v1/audio/transcriptions":
+    elif args.endpoint in TRANSCRIPTION_ENDPOINTS:
+        noun = stt_noun(args.endpoint).lower()
         print(
-            f"  Responses:    {len(valid)} with transcript, "
-            f"{run['empty_transcripts']} empty transcript, "
+            f"  Responses:    {len(valid)} with {noun} text, "
+            f"{run['empty_transcripts']} empty {noun}, "
             f"{len(failures)} failed, {len(missing)} missing requested output"
         )
     else:
@@ -1561,30 +1576,32 @@ def print_run_report(run, args, modalities):
 
     latency_title = (
         "Latency (content-verified responses)" if args.endpoint in IMAGE_ENDPOINTS
-        else "Latency (nonempty transcripts)" if args.endpoint == "/v1/audio/transcriptions"
+        else f"Latency (nonempty {stt_noun(args.endpoint).lower()}s)" if args.endpoint in TRANSCRIPTION_ENDPOINTS
         else "Latency (valid responses)"
     )
     print_section(latency_title)
-    if args.endpoint == "/v1/audio/transcriptions" and args.transcription_stream:
+    if args.endpoint in TRANSCRIPTION_ENDPOINTS and args.transcription_stream:
+        noun = stt_noun(args.endpoint)
         print_latency_table([
-            ("First transcript text", samples["ttft_ms"], "ms"),
-            ("Transcript chunk gap", samples["text_gap_ms"], "ms"),
+            (f"First {noun.lower()} text", samples["ttft_ms"], "ms"),
+            (f"{noun} chunk gap", samples["text_gap_ms"], "ms"),
             ("End-to-end", samples["e2e_ms"], "ms"),
         ])
         if run["empty_transcripts"]:
-            print(f"  {run['empty_transcripts']} empty transcript(s) excluded from latency.")
-    elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",):
+            print(f"  {run['empty_transcripts']} empty {noun.lower()}(s) excluded from latency.")
+    elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS:
         print_latency_table([("End-to-end", samples["e2e_ms"], "ms")])
         if args.endpoint in IMAGE_ENDPOINTS and run["unverified_responses"]:
             print(
                 f"  {run['unverified_responses']} response(s) with unverified content "
                 "(url or non-PNG base64) are excluded from latency and rankings."
             )
-        if args.endpoint == "/v1/audio/transcriptions" and run["empty_transcripts"]:
+        if args.endpoint in TRANSCRIPTION_ENDPOINTS and run["empty_transcripts"]:
+            noun = stt_noun(args.endpoint).lower()
             print(
-                f"  {run['empty_transcripts']} empty transcript(s) are excluded from latency "
+                f"  {run['empty_transcripts']} empty {noun}(s) are excluded from latency "
                 "and rankings; empty can be legitimate for silence, but a failed "
-                "recognition should not look fast."
+                f"{noun} should not look fast."
             )
     elif args.endpoint == "/v1/audio/speech":
         if args.speech_stream:
@@ -1634,7 +1651,7 @@ def print_run_report(run, args, modalities):
     if len(counts) > 1:
         pod_title = (
             "Latency by pod (content-verified responses)" if args.endpoint in IMAGE_ENDPOINTS
-            else "Latency by pod (nonempty transcripts)" if args.endpoint == "/v1/audio/transcriptions"
+            else f"Latency by pod (nonempty {stt_noun(args.endpoint).lower()}s)" if args.endpoint in TRANSCRIPTION_ENDPOINTS
             else "Latency by pod (valid responses)"
         )
         print_section(pod_title)
@@ -1643,12 +1660,12 @@ def print_run_report(run, args, modalities):
             if not pod_results:
                 continue
             print(f"  {pod}")
-            if args.endpoint == "/v1/audio/transcriptions" and args.transcription_stream:
+            if args.endpoint in TRANSCRIPTION_ENDPOINTS and args.transcription_stream:
                 print_latency_table([
-                    ("First transcript text", [r["ttft_ms"] for r in pod_results if r["ttft_ms"] is not None], "ms"),
+                    (f"First {stt_noun(args.endpoint).lower()} text", [r["ttft_ms"] for r in pod_results if r["ttft_ms"] is not None], "ms"),
                     ("End-to-end", [r["e2e_ms"] for r in pod_results], "ms"),
                 ])
-            elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",):
+            elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS:
                 print_latency_table([("End-to-end", [r["e2e_ms"] for r in pod_results], "ms")])
             elif args.endpoint == "/v1/audio/speech":
                 if args.speech_stream:
@@ -1679,17 +1696,21 @@ def print_run_report(run, args, modalities):
         print("  may warm up across requests. Use a larger fixed corpus for live")
         print("  scorer comparisons so requests overlap long enough to observe load")
         print("  differences.")
-    elif args.endpoint == "/v1/audio/transcriptions":
-        print("  Transcription output is " + ("streaming" if args.transcription_stream else "non-streaming") + "; latency covers the HTTP request")
+    elif args.endpoint in TRANSCRIPTION_ENDPOINTS:
+        noun = stt_noun(args.endpoint)
+        print(f"  {noun} output is " + ("streaming" if args.transcription_stream else "non-streaming") + "; latency covers the HTTP request")
         print("  (including the multipart upload) and response validation, but not local")
         print("  multipart construction.")
         if args.transcription_stream:
             print("  First text and chunk gaps are client-observed; input is a complete file, not live audio.")
-        print("  The prompt is an optional recognition hint and is sent only when explicitly")
+        print("  The prompt is an optional hint and is sent only when explicitly")
         print("  provided. The input audio is described by a header check only (format label")
         print("  and WAV duration when parseable); unrecognized formats are sent as-is.")
         print("  All requests reuse the same input audio; server-side caching of that input")
         print("  may warm up across requests.")
+        if args.endpoint == "/v1/audio/translations":
+            print("  Translations take no language field (target is English); a non-English")
+            print("  clip is the honest smoke test for the deployed model.")
     elif args.endpoint == "/v1/images/edits":
         print("  Image edits are non-streaming; end-to-end latency covers the HTTP request")
         print("  (including the multipart upload) and response validation, but not local")
@@ -1733,7 +1754,7 @@ def print_run_report(run, args, modalities):
     if len(valid) < 100:
         print("  P99 with fewer than 100 valid requests is a rough tail indicator.")
     if args.debug:
-        print_debug_results(results, iterations)
+        print_debug_results(results, iterations, args.endpoint)
 
 
 def print_issues(run):
@@ -1778,9 +1799,9 @@ def print_suite_report(runs, args, modalities):
             f"{valid_note}  |  "
             f"failed {run['failed_responses']}  |  {run['duration_seconds']:.1f} s"
         )
-        if args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + ("/v1/audio/transcriptions",):
-            if args.endpoint == "/v1/audio/transcriptions" and args.transcription_stream:
-                print(f"     First transcript p50/p99 {suite_value(run, 'ttft_ms', 'p50')}/{suite_value(run, 'ttft_ms', 'p99')} ms")
+        if args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS:
+            if args.endpoint in TRANSCRIPTION_ENDPOINTS and args.transcription_stream:
+                print(f"     First {stt_noun(args.endpoint).lower()} p50/p99 {suite_value(run, 'ttft_ms', 'p50')}/{suite_value(run, 'ttft_ms', 'p99')} ms")
             print(f"     E2E p50/p99 {suite_value(run, 'e2e_ms', 'p50')}/{suite_value(run, 'e2e_ms', 'p99')} ms")
         elif args.endpoint == "/v1/audio/speech":
             if args.speech_stream:
@@ -1826,12 +1847,13 @@ def print_suite_report(runs, args, modalities):
         print("  Rerank is non-streaming; latency covers the complete response. Validation")
         print("  is shape-level (one result per document, finite scores); ranking quality")
         print("  is not judged. The effective query and document lists are recorded.")
-    elif args.endpoint == "/v1/audio/transcriptions":
-        print("  Transcription output is " + ("streaming" if args.transcription_stream else "non-streaming") + "; latency is reported only for responses with a")
-        print("  nonempty transcript (see the single-run report for details). All requests reuse")
+    elif args.endpoint in TRANSCRIPTION_ENDPOINTS:
+        noun = stt_noun(args.endpoint).lower()
+        print(f"  {noun.capitalize()} output is " + ("streaming" if args.transcription_stream else "non-streaming") + f"; latency is reported only for responses with a")
+        print(f"  nonempty {noun} (see the single-run report for details). All requests reuse")
         print("  the same input audio; server-side caching may warm up.")
         if args.transcription_stream:
-            print("  First transcript latency includes file upload; this is not live audio input.")
+            print(f"  First {noun} latency includes file upload; this is not live audio input.")
     elif args.endpoint == "/v1/images/edits":
         print("  Image edits are non-streaming; latency is reported only for responses with")
         print("  content-verified PNG output (see the single-run report for details). All edit")
@@ -1863,7 +1885,7 @@ def print_suite_report(runs, args, modalities):
     if args.debug:
         for run in runs:
             print(f"\n{run['profile']} ({run['iterations']}x{run['concurrency']})")
-            print_debug_results(run["results"], run["iterations"])
+            print_debug_results(run["results"], run["iterations"], args.endpoint)
 
 
 def serializable_run(run):
@@ -1889,9 +1911,9 @@ def main():
     parser.add_argument("--audio-format", help="Optional audio format passed to the API.")
     parser.add_argument("--size", help="Optional image size for image endpoints (e.g. 1024x1024). Omitted means the server default, which may vary between servers.")
     parser.add_argument("--image", type=Path, help="Path to the input image for /v1/images/edits and OCR chat runs (required for both). The same image is sent with every request.")
-    parser.add_argument("--audio", type=Path, help="Path to the input audio file for /v1/audio/transcriptions (required for that endpoint). The same audio is sent with every request.")
-    parser.add_argument("--language", help="Optional language for /v1/audio/transcriptions (e.g. en); omitted means the model default, often auto-detection.")
-    parser.add_argument("--transcription-stream", action="store_true", help="Request streaming transcription output for a complete uploaded audio file.")
+    parser.add_argument("--audio", type=Path, help="Path to the input audio file for /v1/audio/transcriptions and /v1/audio/translations (required for both). The same audio is sent with every request.")
+    parser.add_argument("--language", help="Optional language for /v1/audio/transcriptions (e.g. en); omitted means the model default, often auto-detection. Supported by this tool only for transcriptions: vLLM's translations API accepts language extensions, but the tool omits them for its Whisper-to-English workload.")
+    parser.add_argument("--transcription-stream", action="store_true", help="Request streaming output for a complete uploaded speech-to-text file (/v1/audio/transcriptions or /v1/audio/translations).")
     parser.add_argument("--speech-stream", dest="speech_stream", action=argparse.BooleanOptionalAction, default=True,
                         help="Delivery mode for /v1/audio/speech: streaming SSE (default) or a complete audio response body with --no-speech-stream.")
     parser.add_argument("--no-usage", action="store_true", help="Omit stream_options.include_usage.")
@@ -1957,14 +1979,14 @@ def main():
         parser.error("--image is required for /v1/images/edits runs")
     if ocr_chat and not args.image:
         parser.error("--image is required for OCR chat runs")
-    if args.audio and args.endpoint != "/v1/audio/transcriptions":
-        parser.error("--audio applies only to /v1/audio/transcriptions runs")
-    if args.endpoint == "/v1/audio/transcriptions" and not args.audio:
-        parser.error("--audio is required for /v1/audio/transcriptions runs")
+    if args.audio and args.endpoint not in TRANSCRIPTION_ENDPOINTS:
+        parser.error("--audio applies only to /v1/audio/transcriptions and /v1/audio/translations runs")
+    if args.endpoint in TRANSCRIPTION_ENDPOINTS and not args.audio:
+        parser.error(f"--audio is required for {args.endpoint} runs")
     if args.language and args.endpoint != "/v1/audio/transcriptions":
-        parser.error("--language applies only to /v1/audio/transcriptions runs")
-    if args.transcription_stream and args.endpoint != "/v1/audio/transcriptions":
-        parser.error("--transcription-stream applies only to /v1/audio/transcriptions runs")
+        parser.error("--language is supported by this tool only for /v1/audio/transcriptions runs")
+    if args.transcription_stream and args.endpoint not in TRANSCRIPTION_ENDPOINTS:
+        parser.error("--transcription-stream applies only to /v1/audio/transcriptions and /v1/audio/translations runs")
     if not args.speech_stream and args.endpoint != "/v1/audio/speech":
         parser.error("--no-speech-stream applies only to /v1/audio/speech runs")
     if args.documents_file and args.endpoint != "/v1/rerank":
@@ -1984,18 +2006,19 @@ def main():
     args.edit_image = load_edit_image(args.image) if args.endpoint == "/v1/images/edits" else None
     args.ocr_image = load_edit_image(args.image) if ocr_chat else None
     args.transcribe_audio = (
-        load_transcribe_audio(args.audio) if args.endpoint == "/v1/audio/transcriptions" else None
+        load_transcribe_audio(args.audio) if args.endpoint in TRANSCRIPTION_ENDPOINTS else None
     )
     # The endpoint's default prompt applies when none was given, except for
-    # transcription, where a prompt is an optional recognition hint that is
-    # never defaulted. The OCR workload has its own extraction default.
+    # the speech-to-text endpoints, where a prompt is an optional
+    # recognition/translation hint that is never defaulted. The OCR workload
+    # has its own extraction default.
     if args.prompt is None:
         args.prompt = OCR_PROMPT_DEFAULT if ocr_chat else PROMPT_DEFAULTS.get(args.endpoint)
     if args.endpoint == "/v1/embeddings":
         modalities = ["embedding"]
     elif args.endpoint in IMAGE_ENDPOINTS:
         modalities = ["image"]
-    elif args.endpoint == "/v1/audio/transcriptions":
+    elif args.endpoint in TRANSCRIPTION_ENDPOINTS:
         modalities = ["transcription"]
     elif args.endpoint == "/v1/audio/speech":
         modalities = ["audio"]
@@ -2079,13 +2102,13 @@ def main():
                 "image_size": args.size or None,
                 "edit_image": public_edit_image(args.edit_image),
             })
-        if args.endpoint == "/v1/audio/transcriptions":
+        if args.endpoint in TRANSCRIPTION_ENDPOINTS:
             payload.update({
                 "model": args.model,
                 "endpoint": endpoint_url(args.url, args.endpoint),
                 "modalities": modalities,
                 "transcribe_audio": public_edit_image(args.transcribe_audio),
-                "language": args.language,
+                "language": args.language if args.endpoint == "/v1/audio/transcriptions" else None,
                 "transcription_hints": [prompt for prompt in prompts if prompt],
                 "transcription_stream": args.transcription_stream,
             })

@@ -318,7 +318,8 @@ async def create_run(request: Request):
 
     Accepts the usual JSON body, or multipart/form-data with a "params"
     field (the same JSON as a string) plus a "file" upload for
-    /v1/images/edits (image), /v1/audio/transcriptions (audio), and OCR
+    /v1/images/edits (image), /v1/audio/transcriptions and
+    /v1/audio/translations (audio), and OCR
     chat-completions (image) runs. The uploaded file is stored inside the
     run directory, so deleting the run removes it; its hash and metadata
     are kept in the run params and results for comparison checks.
@@ -360,9 +361,9 @@ async def create_run(request: Request):
         path, info = store.save_run_input(run_id, upload_data, upload_name or "input-image")
         params.input_file = str(path)
         params.input_info = info
-    elif params.endpoint == "/v1/audio/transcriptions":
+    elif params.endpoint in ("/v1/audio/transcriptions", "/v1/audio/translations"):
         if upload_data is None:
-            raise HTTPException(status_code=400, detail="/v1/audio/transcriptions runs require an uploaded audio file")
+            raise HTTPException(status_code=400, detail=f"{params.endpoint} runs require an uploaded audio file")
         # Audio inputs are accepted as-is: the format label is informational
         # and unrecognized formats are not rejected (the server decides).
         path, info = store.save_run_input(run_id, upload_data, upload_name or "input-audio")
@@ -381,7 +382,7 @@ async def create_run(request: Request):
         params.input_file = str(path)
         params.input_info = info
     elif upload_data is not None:
-        raise HTTPException(status_code=400, detail="file upload is only valid for image-edit, OCR chat, and transcription runs")
+        raise HTTPException(status_code=400, detail="file upload is only valid for image-edit, OCR chat, and speech-to-text runs")
     run = manager.create(body.name, params, run_id=run_id, series=body.series)
     return {"id": run.run_id}
 

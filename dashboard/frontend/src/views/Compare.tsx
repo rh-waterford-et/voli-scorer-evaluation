@@ -92,6 +92,8 @@ export default function Compare() {
     return first.params?.endpoint ??
       (first.results?.endpoint?.includes('/v1/audio/transcriptions')
         ? '/v1/audio/transcriptions'
+        : first.results?.endpoint?.endsWith('/v1/audio/translations')
+        ? '/v1/audio/translations'
         : first.results?.endpoint?.includes('/v1/images/edits')
         ? '/v1/images/edits'
         : first.results?.endpoint?.includes('/v1/images/generations')
@@ -220,10 +222,12 @@ export default function Compare() {
   const editImageHashes = details.map(editImageHashOf)
   // Transcription runs: the input audio dominates request cost the same way.
   const audioHashOf = (detail: RunDetail): string | null | undefined => {
-    const isTranscription =
+    const isStt =
       detail.params?.endpoint === '/v1/audio/transcriptions' ||
-      (detail.results?.endpoint ?? '').includes('/v1/audio/transcriptions')
-    if (!isTranscription) return undefined
+      detail.params?.endpoint === '/v1/audio/translations' ||
+      (detail.results?.endpoint ?? '').includes('/v1/audio/transcriptions') ||
+      (detail.results?.endpoint ?? '').endsWith('/v1/audio/translations')
+    if (!isStt) return undefined
     return (
       detail.results?.transcribe_audio?.sha256 ??
       detail.params?.input_info?.sha256 ??
@@ -246,7 +250,8 @@ export default function Compare() {
     (detail.params?.endpoint === '/v1/images/edits' ||
       detail.params?.endpoint === '/v1/images/generations'
       ? 'image'
-      : detail.params?.endpoint === '/v1/audio/transcriptions'
+      : detail.params?.endpoint === '/v1/audio/transcriptions' ||
+        detail.params?.endpoint === '/v1/audio/translations'
       ? 'transcription'
       : detail.params?.endpoint === '/v1/embeddings'
       ? 'embedding'

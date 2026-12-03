@@ -125,6 +125,27 @@ class RenderTests(unittest.TestCase):
         ))
         self.assertNotIn("speech <code>", batch)
 
+    def test_translation_route_renders_mode_and_caveats(self):
+        # Translations share the transcription machinery: the mode line uses
+        # its own noun and the mirrored caveats resolve for the route.
+        document = report_html.render_run_html(make_detail(
+            params={"endpoint": "/v1/audio/translations", "url": "http://gateway:31670"},
+            results_extra={
+                "endpoint": "http://gateway:31670/v1/audio/translations",
+                "modalities": ["transcription"], "transcription_stream": True,
+            },
+        ))
+        self.assertIn("translation <code>streaming</code>", document)
+        self.assertIn("#3964", document)
+        batch = report_html.render_run_html(make_detail(
+            params={"endpoint": "/v1/audio/translations", "url": "http://gateway:31670"},
+            results_extra={
+                "endpoint": "http://gateway:31670/v1/audio/translations",
+                "modalities": ["transcription"], "transcription_stream": False,
+            },
+        ))
+        self.assertIn("translation <code>batch</code>", batch)
+
     def test_unknown_scorer_description_is_labeled(self):
         run = make_run(scorer=None)
         document = report_html.render_run_html(make_detail(run=run))
