@@ -529,6 +529,18 @@ export default function RunView() {
           {isActive(detail.status) && (
             <button className="danger" onClick={cancel}>Cancel run</button>
           )}
+          {!isActive(detail.status) && runs.length > 0 && (
+            <>
+              <a className="button-link" href={`/api/runs/${encodeURIComponent(id)}/export`} download>
+                Export HTML
+              </a>{' '}
+              <HelpHint text="Downloads a self-contained HTML snapshot of this run: summary, charts, routing, per-request details, and the scorer caveats for the recorded endpoint. Viewable offline and printable to PDF." details={[
+                'The file is a fixed snapshot of the stored results; re-exporting later picks up updated caveats.',
+                'Collapsed sections travel with the file and can contain transcript text, error details, and internal routing information.',
+                'Failed or cancelled runs export with a partial-results label.',
+              ]} />
+            </>
+          )}
         </div>
       </div>
 

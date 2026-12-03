@@ -14,13 +14,14 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ValidationError
 
 import bench
 import builder
 import caveats as caveats_module
 import cluster
+import report_html
 import runner
 from paths import FRONTEND_DIST
 from store import RunStore, normalize_output, summarize_output
@@ -483,6 +484,38 @@ def get_run(run_id: str):
     if results is not None:
         detail["results"] = results
     return detail
+
+
+@app.get("/api/runs/{run_id}/export")
+def export_run_html(run_id: str):
+    """Offline HTML export: one self-contained file per run.
+
+    Renders the stored results (summary, charts, routing, per-request
+    details) plus the run's provenance and the curated caveats for the
+    recorded route. Active runs are rejected (results are incomplete);
+    failed or cancelled runs with saved results export and are labeled as
+    partial. Works for dashboard runs and imported reports alike.
+    """
+    if run_id.startswith("report:"):
+        detail = _report_detail(run_id)
+    else:
+        live = manager.get(run_id)
+        meta = live.meta if live is not None else store.load_meta(run_id)
+        if meta is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        detail = dict(meta)
+        results = store.load_results(meta)
+        if results is not None:
+            detail["results"] = results
+    if detail.get("status") in ("queued", "running"):
+        raise HTTPException(status_code=409, detail="run is still in progress")
+    if not ((detail.get("results") or {}).get("runs") or []):
+        raise HTTPException(status_code=400, detail="no results stored for this run")
+    filename = report_html.export_filename(detail)
+    return HTMLResponse(
+        content=report_html.render_run_html(detail),
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get("/api/runs/{run_id}/log")
