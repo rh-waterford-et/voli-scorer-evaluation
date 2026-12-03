@@ -144,8 +144,12 @@ class RunStore:
     def log_path(self, run_id: str) -> Path:
         return self.run_dir(run_id) / "log.txt"
 
-    def profile_result_path(self, run_id: str, profile: str) -> Path:
-        return self.run_dir(run_id) / "profiles" / f"{safe_profile_name(profile)}.json"
+    def profile_result_path(self, run_id: str, profile: str, index: int) -> Path:
+        # The attempt index keeps files distinct: distinct profile names can
+        # sanitize to the same file name (leading/trailing separators are
+        # stripped, names truncate to 80 characters), and a collision would
+        # let one attempt's results overwrite another's.
+        return self.run_dir(run_id) / "profiles" / f"{index:02d}-{safe_profile_name(profile)}.json"
 
     def prompts_path(self, run_id: str) -> Path:
         return self.run_dir(run_id) / "prompts.txt"

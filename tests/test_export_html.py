@@ -420,7 +420,7 @@ class ExportEndpointTests(unittest.TestCase):
                 "modalities": ["text"],
                 "runs": [make_run()],
             }
-            path = self.store.profile_result_path(run_id, "baseline")
+            path = self.store.profile_result_path(run_id, "baseline", 1)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(document))
             meta["profiles"] = [{

@@ -463,7 +463,7 @@ class OcrRoundTripTests(unittest.TestCase):
                 "profile": "default",
                 "metrics": {"e2e_ms": {"n": 2, "mean": 1.0, "p50": 1.0, "p99": 1.0}},
             }
-            result_path = store.profile_result_path(run_id, "default")
+            result_path = store.profile_result_path(run_id, "default", 1)
             result_path.parent.mkdir(parents=True, exist_ok=True)
             result_path.write_text(json.dumps(script_document))
             meta = store.create(run_id, "ocr round trip", params.model_dump())

@@ -275,8 +275,8 @@ class RunManager:
         documents_path = None
         if (params.documents_text or "").strip():
             documents_path = self.store.documents_path(run_id)
-        for profile in params.profile_names:
-            result_path = self.store.profile_result_path(run_id, profile)
+        for index, profile in enumerate(params.profile_names, start=1):
+            result_path = self.store.profile_result_path(run_id, profile, index)
             argv = self.command + params.attempt_argv(profile, result_path, prompts_path, documents_path)
             attempts.append({
                 "name": profile,
