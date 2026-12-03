@@ -18,7 +18,7 @@ import { startWarningChecks } from '../warningChecks'
 import { api } from '../api'
 import { useTheme } from '../theme'
 import type { ProfilesCheckResponse, RunDetail, ScriptRun } from '../types'
-import { comparisonState } from '../comparisonPolicy'
+import { comparisonState, runCoverageOf, coverageLabel, coverageAdvisory, countProfilesWithValue, type CoverageEntry } from '../comparisonPolicy'
 import { METRIC_LABELS, METRIC_ORDER, fmtMs, loadLabel } from '../format'
 import { isTranscription, promptOf, transcriptionModeState, speechModeState, speechBatchSettingsState, comparisonRouteOf, documentsOf, isOcrChat, chatWorkloadState, ocrImageHashOf } from '../comparePrompts'
 
@@ -447,9 +447,28 @@ export default function Compare() {
 
   const repeatedProfiles = profiles.filter((profile) => valuesOf(profile).length > 1)
 
+  // Coverage: request counts and the selected metric's sample count beside
+  // every value. Incomplete coverage is advisory, never a block.
+  const coverageEntries: CoverageEntry[] = details.flatMap((detail, index) =>
+    profiles.flatMap((profile) => {
+      const run = findRun(detail, profile)
+      if (!run) return []
+      return [{ profile, label: shortLabel(detail, index), ...runCoverageOf(run, metric) }]
+    }),
+  )
+  const advisory = coverageAdvisory(coverageEntries, comparisonMetricLabel(metric))
+  if (advisory) comparisonWarnings.push(advisory)
+
+  // Winner highlighting needs competition: at least two distinct profiles
+  // with a value for the selected metric, statistic and load (a profile
+  // measured in several runs counts once; its repeats are averaged).
+  const profilesWithValue = countProfilesWithValue(
+    profiles.map((profile) => representativeOf(profile)),
+  )
+
   const isLowerBetter = !metric.startsWith('unknown')
   const winningProfiles = new Set<string>()
-  if (isLowerBetter && comparable) {
+  if (isLowerBetter && comparable && profilesWithValue >= 2) {
     let best: number | null = null
     for (const profile of profiles) {
       const value = representativeOf(profile)
@@ -582,7 +601,7 @@ export default function Compare() {
           profile{diagnosticProfiles.size === 1 ? '' : 's'} use{' '}
           scorer{diagnosticProfiles.size === 1 ? '' : 's'} whose input signal provably cannot
           exist for this endpoint on current router builds (the request is forwarded unparsed).
-          The highlight below marks the best observed latency — it does not demonstrate that
+          Any highlight marks the lowest observed latency — it does not demonstrate that
           those scorers influenced routing, and a latency difference cannot be attributed to
           them on this path. Treat the ranking as diagnostic, and evaluate replica selection
           with a verified signal such as active request count.
@@ -681,10 +700,16 @@ export default function Compare() {
                     </td>
                     {details.map((detail) => {
                       const value = cellValue(detail, profile)
+                      const run = findRun(detail, profile)
                       const isBest = value != null && !repeated && winningProfiles.has(profile)
                       return (
                         <td key={detail.id} className={`num${isBest ? ' best' : ''}`}>
                           {fmtMs(value)}
+                          {run && (
+                            <div className="cell-sub muted" title="Request coverage (valid out of submitted) and the selected metric's sample count — distinct signals: a metric can have several samples per request, or none while every request succeeded.">
+                              {coverageLabel(runCoverageOf(run, metric))}
+                            </div>
+                          )}
                         </td>
                       )
                     })}
@@ -696,20 +721,33 @@ export default function Compare() {
         </div>
         <p className="muted">
           {comparable ? (
-            <>
-              The best profile is highlighted in the Profile column
-              {repeatedProfiles.length > 0
-                ? '; profiles measured in more than one run are ranked by their mean (shown under the profile name)'
-                : ''}
-              . The highlight marks the best observed latency for the selected metric; it does
-              not establish which scorer drove the result.
-            </>
+            profilesWithValue >= 2 ? (
+              <>
+                The profile with the lowest observed latency is highlighted in the Profile column
+                {repeatedProfiles.length > 0
+                  ? '; profiles measured in more than one run are ranked by their mean (shown under the profile name)'
+                  : ''}
+                . The highlight marks observed latency only; it does not establish which scorer
+                drove the result.
+              </>
+            ) : profilesWithValue === 1 ? (
+              <>
+                Only one profile has a value for {comparisonMetricLabel(metric)} · {stat} at
+                load {load || '—'} — no winner is highlighted.
+              </>
+            ) : (
+              <>
+                No profiles have a value for {comparisonMetricLabel(metric)} · {stat} at
+                load {load || '—'}.
+              </>
+            )
           ) : (
             <>
               Winner highlighting is disabled because the runs differ in {mismatched.join(', ')}.
             </>
           )}{' '}
-          Empty cells are not part of the selection or have no data at the chosen load.
+          Empty cells are not part of the selection or have no data at the chosen load; a cell
+          showing coverage without a value means no value was recorded for this metric.
         </p>
       </div>
 
