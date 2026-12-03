@@ -146,6 +146,40 @@ class RenderTests(unittest.TestCase):
         ))
         self.assertIn("translation <code>batch</code>", batch)
 
+    def test_speech_batch_route_renders_items_and_caveats(self):
+        document = report_html.render_run_html(make_detail(
+            params={"endpoint": "/v1/audio/speech/batch", "url": "http://gateway:31670"},
+            results_extra={
+                "endpoint": "http://gateway:31670/v1/audio/speech/batch",
+                "modalities": ["audio"],
+                "prompts": ["first item", "second item"],
+                "voice": "vivian", "response_format": "pcm",
+            },
+        ))
+        self.assertIn("batch items <code>2</code>", document)
+        self.assertIn("voice <code>vivian</code>", document)
+        self.assertIn("format <code>pcm</code>", document)
+        # The passthrough caveat story resolves for the batch route.
+        self.assertIn("passthrough", document)
+        # A partial-batch count shows beside valid and failed, so readers
+        # can tell how many requests were excluded from latency.
+        partial_run = make_run(requests=[
+            {"iteration": 1, "status": "ok", "pod": "ns/pod-a-1234567890-abcde",
+             "e2e_ms": 830.1, "batch_items": 2, "batch_succeeded": 1,
+             "batch_failed": 1, "batch_audio_bytes": 44},
+        ])
+        partial_run["partial_batches"] = 1
+        partial = report_html.render_run_html(make_detail(
+            params={"endpoint": "/v1/audio/speech/batch", "url": "http://gateway:31670"},
+            results_extra={
+                "endpoint": "http://gateway:31670/v1/audio/speech/batch",
+                "modalities": ["audio"], "prompts": ["first item", "second item"],
+                "voice": "vivian", "response_format": "pcm",
+            },
+            run=partial_run,
+        ))
+        self.assertIn("Partial", partial)
+
     def test_unknown_scorer_description_is_labeled(self):
         run = make_run(scorer=None)
         document = report_html.render_run_html(make_detail(run=run))

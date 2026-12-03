@@ -55,6 +55,21 @@ The tool omits `language` and `to_language` for its Whisper-to-English
 workload. Cluster validation of the deployed
 router revision is still pending, like transcriptions.
 
+`/v1/audio/speech/batch` entries were added the same day from the same
+source check (`main` at `cee398ffe8a1d64ca8d05ca2ef2ba984b221931c`): the
+OpenAI parser does **not** claim the batch path, so with the default parser
+list's passthrough fallback the batch body is forwarded uninterpreted — the
+rerank caveat pattern. No model field or item-text tokens reach
+request-derived scorers, so `token-load-scorer` is **diagnostic** for this
+endpoint (a batch token-load ranking cannot be attributed to it); the other
+request-derived scorers carry warnings (fallback, spreading, or no effect —
+all still real routing behavior). Two deployment qualifications: an explicit
+`requestHandler.parsers` list without the passthrough fallback can reject
+the route outright, and pod-level metric signals depend on the deployment's
+metric mapping — active-request and queue remain the verified signals.
+Gateway-layer body-based routing for batch speech is a deployment question,
+not an EPP one.
+
 OCR chat-workload entries were added on December 2, 2026 from the llm-d
 multimodal token-estimation documentation and the Gemma 4 model card. OCR is
 a **workload** of `/v1/chat/completions` (one inline image plus an

@@ -13,7 +13,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
-ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank")
+ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/audio/speech/batch", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank")
 
 
 class LoadSetting(BaseModel):
@@ -26,7 +26,7 @@ class LoadSetting(BaseModel):
 class RunParams(BaseModel):
     """Benchmark parameters; mirrors the stream_metrics.py flags we expose."""
 
-    endpoint: Literal["/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank"] = "/v1/audio/speech"
+    endpoint: Literal["/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/audio/speech/batch", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank"] = "/v1/audio/speech"
     model: str = Field(default="qwen3-tts", min_length=1)
     url: str = Field(default="http://10.6.62.51:31670", min_length=1)
     # Required: the caller picks profiles explicitly. "default" is a valid
@@ -93,6 +93,10 @@ class RunParams(BaseModel):
             raise ValueError("speech_stream applies only to /v1/audio/speech runs")
         if self.language and self.endpoint == "/v1/audio/translations":
             raise ValueError("language is supported by this tool only for transcription runs")
+        if self.endpoint == "/v1/audio/speech/batch":
+            items = [line for line in (self.prompts_text or "").splitlines() if line.strip()]
+            if len(items) > 32:
+                raise ValueError("/v1/audio/speech/batch sends at most 32 items (the upstream default cap); the prompts text has more nonempty lines")
         if self.max_tokens is not None and self.endpoint != "/v1/completions" and not ocr_chat:
             raise ValueError("max_tokens applies only to /v1/completions and OCR chat runs")
         if ocr_chat and (self.voice or self.audio_format):
@@ -188,9 +192,9 @@ class RunParams(BaseModel):
         # needs a flag.
         if self.endpoint == "/v1/audio/speech" and not self.speech_stream:
             argv.append("--no-speech-stream")
-        if self.voice and self.endpoint in ("/v1/audio/speech", "/v1/chat/completions"):
+        if self.voice and self.endpoint in ("/v1/audio/speech", "/v1/audio/speech/batch", "/v1/chat/completions"):
             argv += ["--voice", self.voice]
-        if self.audio_format and self.endpoint in ("/v1/audio/speech", "/v1/chat/completions"):
+        if self.audio_format and self.endpoint in ("/v1/audio/speech", "/v1/audio/speech/batch", "/v1/chat/completions"):
             argv += ["--audio-format", self.audio_format]
         if self.session_length >= 2:
             argv += ["--session-length", str(self.session_length)]

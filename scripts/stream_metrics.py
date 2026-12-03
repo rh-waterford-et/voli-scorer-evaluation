@@ -60,7 +60,7 @@ def load_profile_scorers():
 PROFILE_SCORERS = load_profile_scorers()
 
 
-ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank")
+ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/audio/speech/batch", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank")
 
 # The speech-to-text endpoints: same multipart request shape (except that
 # translations take no language field), same response handling, same
@@ -88,6 +88,7 @@ PROMPT_DEFAULTS = {
     "/v1/chat/completions": "Say hello and introduce yourself in one sentence.",
     "/v1/completions": "Say hello and introduce yourself in one sentence.",
     "/v1/audio/speech": "Say hello and introduce yourself in one sentence.",
+    "/v1/audio/speech/batch": "Say hello and introduce yourself in one sentence.",
     "/v1/embeddings": "Say hello and introduce yourself in one sentence.",
     "/v1/images/generations": "A small red sailboat on calm water at dusk.",
     "/v1/images/edits": "Make the lighting slightly warmer.",
@@ -408,6 +409,16 @@ def payload_for(args, prompt, modalities):
         if args.size:
             payload["size"] = args.size
         return payload
+    if args.endpoint == "/v1/audio/speech/batch":
+        # Every request sends the same ordered batch: the prompt sequence
+        # is the item list, fixed across all execution paths. Voice and
+        # format are pinned and recorded, never a silent server default.
+        return {
+            "model": args.model,
+            "items": [{"input": item} for item in prompt],
+            "voice": args.voice or "vivian",
+            "response_format": args.audio_format or "pcm",
+        }
     if args.endpoint == "/v1/audio/speech":
         payload = {
             "model": args.model,
@@ -572,6 +583,113 @@ def read_image_response(response, content_type, result, label):
     return document
 
 
+def speech_audio_format(body, declared_type):
+    """Format label for a complete audio body, or raise.
+
+    The declared audio/* type names the format (signature sniffing only
+    backs a missing or generic type, so valid PCM starting with mp3-like
+    sync bytes is never mislabeled); a WAV with zero audio frames is
+    rejected like an empty body — a pod that produced no audio must not
+    enter latency samples as the fast one. Audio content itself is never
+    judged.
+    """
+    if not body:
+        raise RuntimeError("speech audio body is empty")
+    media_type = (declared_type or "").split(";", 1)[0].strip().lower()
+    if media_type.startswith("audio/"):
+        audio_format = media_type.split("/", 1)[1]
+    else:
+        # Missing or generic type: the signature must carry it.
+        audio_format = sniff_audio_format(body)
+        if audio_format is None:
+            snippet = body[:160].decode("utf-8", errors="replace")
+            raise RuntimeError(f"expected audio data, got {media_type!r}: {snippet!r}")
+    if audio_format == "wav" and wav_frame_count(body) == 0:
+        raise RuntimeError("speech audio WAV contained no audio frames")
+    return audio_format
+
+
+def read_speech_batch_response(response, content_type, result, items):
+    """Validate a /v1/audio/speech/batch response.
+
+    One JSON document must account for every submitted item: exactly one
+    result per submitted index (identity, not just length). Each success
+    entry's base64 audio is validated with the complete-body speech rules;
+    a failed or unvalidatable item counts as failed. Partial batches stay
+    "ok" (the response accounts for the requested work and the pod pick is
+    real routing) but are excluded from latency samples by the caller; a
+    batch with zero validated items fails. Per-item usage counters are
+    summed when present — missing counters never appear as zero.
+    """
+    if "application/json" not in content_type.lower():
+        snippet = response.read(1000).decode("utf-8", errors="replace")
+        raise RuntimeError(f"expected JSON, got {content_type!r}: {snippet}")
+    try:
+        document = json.loads(response.read())
+    except (ValueError, UnicodeDecodeError) as error:
+        raise RuntimeError("invalid speech batch JSON") from error
+    if not isinstance(document, dict):
+        raise RuntimeError("invalid speech batch response: expected an object")
+    if document.get("error"):
+        raise RuntimeError(f"server error: {str(document['error'])[:500]}")
+    entries = document.get("results")
+    expected = len(items)
+    if not isinstance(entries, list):
+        raise RuntimeError(f"invalid speech batch response: expected one result per item ({expected})")
+    by_index = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise RuntimeError("invalid speech batch result: expected an object")
+        index = entry.get("index")
+        if type(index) is not int or not 0 <= index < expected:
+            raise RuntimeError("invalid speech batch result: expected in-range item indices")
+        if index in by_index:
+            raise RuntimeError("invalid speech batch result: expected unique item indices")
+        by_index[index] = entry
+    if len(by_index) != expected:
+        raise RuntimeError(
+            f"invalid speech batch response: expected one result per item ({expected})"
+        )
+    validated = 0
+    audio_bytes = 0
+    usage_totals = {}
+    for index in sorted(by_index):
+        entry = by_index[index]
+        if entry.get("status") != "success":
+            continue
+        encoded = entry.get("audio_data")
+        if not isinstance(encoded, str) or not encoded:
+            continue
+        media_type = entry.get("media_type")
+        if media_type is not None and not isinstance(media_type, str):
+            # A malformed field is an item failure, not a request failure:
+            # one bad entry must not discard a valid sibling.
+            continue
+        try:
+            audio = base64.b64decode(encoded, validate=True)
+            speech_audio_format(audio, media_type)
+        except (ValueError, binascii.Error, RuntimeError):
+            continue
+        validated += 1
+        audio_bytes += len(audio)
+        item_usage = entry.get("usage")
+        if isinstance(item_usage, dict):
+            for key in ("input_tokens", "output_tokens", "total_tokens"):
+                value = item_usage.get(key)
+                if isinstance(value, int) and value >= 0:
+                    usage_totals[key] = usage_totals.get(key, 0) + value
+    # Counts are recorded before the zero-success failure so a failed
+    # request still reports 0/N validated.
+    result["batch_items"] = expected
+    result["batch_succeeded"] = validated
+    result["batch_failed"] = expected - validated
+    result["batch_audio_bytes"] = audio_bytes
+    if usage_totals:
+        result["usage"] = usage_totals
+    if validated == 0:
+        raise RuntimeError("speech batch contained no validated audio items")
+
+
 def read_speech_audio_response(response, content_type, result):
     """Validate a complete-body (non-streaming) speech response.
 
@@ -599,20 +717,7 @@ def read_speech_audio_response(response, content_type, result):
         if isinstance(document, dict) and document.get("error"):
             raise RuntimeError(f"server error: {str(document['error'])[:500]}")
         raise RuntimeError(f"expected audio data, got {content_type!r}")
-    if media_type.startswith("audio/"):
-        # The declared type names the format; sniffing first would mislabel
-        # valid PCM that happens to start with mp3-like sync bytes.
-        audio_format = media_type.split("/", 1)[1]
-    else:
-        # Missing or generic Content-Type: the signature must carry it.
-        audio_format = sniff_audio_format(body)
-        if audio_format is None:
-            snippet = body[:160].decode("utf-8", errors="replace")
-            raise RuntimeError(f"expected audio data, got {content_type!r}: {snippet!r}")
-    if audio_format == "wav" and wav_frame_count(body) == 0:
-        # A header with zero audio frames is no audio: a pod that produced
-        # nothing must not enter latency samples as the fast one.
-        raise RuntimeError("speech response WAV contained no audio frames")
+    audio_format = speech_audio_format(body, content_type)
     result["speech_audio_bytes"] = len(body)
     result["speech_audio_format"] = audio_format
     result["speech_audio_content_type"] = media_type or None
@@ -673,7 +778,14 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
         result["speech_audio_bytes"] = None
         result["speech_audio_format"] = None
         result["speech_audio_content_type"] = None
-    json_endpoints = ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS
+    if args.endpoint == "/v1/audio/speech/batch":
+        # Per-request batch accounting; partial batches stay "ok" but are
+        # excluded from latency samples by is_latency_eligible.
+        result["batch_items"] = None
+        result["batch_succeeded"] = None
+        result["batch_failed"] = None
+        result["batch_audio_bytes"] = None
+    json_endpoints = ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS + ("/v1/audio/speech/batch",)
     body, body_content_type = request_body(args, prompt, modalities)
     if args.endpoint == "/v1/audio/speech" and not getattr(args, "speech_stream", True):
         accept = "audio/*"
@@ -885,6 +997,10 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                     result["usage"] = document["usage"]
                 result["status"] = "ok"
                 return result
+            if args.endpoint == "/v1/audio/speech/batch":
+                read_speech_batch_response(response, content_type, result, prompt)
+                result["status"] = "ok"
+                return result
             if args.endpoint == "/v1/audio/speech" and not getattr(args, "speech_stream", True):
                 read_speech_audio_response(response, content_type, result)
                 result["status"] = "ok"
@@ -995,13 +1111,24 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
     return result
 
 
+def prompt_for_request(args, prompts, index):
+    """The prompt argument for one request.
+
+    Batch speech sends the same ordered item list with every request;
+    every other endpoint cycles through the prompts one at a time.
+    """
+    if args.endpoint == "/v1/audio/speech/batch":
+        return prompts
+    return prompts[(index - 1) % len(prompts)]
+
+
 def run_session(start, stop, args, prompts, modalities, run_id):
     """Run one conversation sequentially, keeping its endpoint token private."""
     token = None
     results = []
     for turn, index in enumerate(range(start, stop), 1):
         result = run_request(
-            index, args, prompts[(index - 1) % len(prompts)], modalities, run_id, token
+            index, args, prompt_for_request(args, prompts, index), modalities, run_id, token
         )
         result["session_id"] = f"session-{(start - 1) // args.session_length + 1}"
         result["session_turn"] = turn
@@ -1051,7 +1178,10 @@ def add_metrics(result, tokenizer, modalities):
     )
     # A complete-body speech response establishes audio presence without
     # streamed events; its audio_times list stays empty by design.
-    audio_present = bool(audio_times) or result.get("speech_audio_bytes") is not None
+    audio_present = (
+        bool(audio_times) or result.get("speech_audio_bytes") is not None
+        or bool(result.get("batch_succeeded"))
+    )
     result["missing_modalities"] = [
         modality for modality, present in (("text", bool(visible_times)), ("audio", audio_present))
         if modality in modalities and not present
@@ -1190,6 +1320,13 @@ def print_debug_results(results, total, endpoint=None):
                     detail += f", {result['image_dimensions'][0]}x{result['image_dimensions'][1]} px"
                 print(f"    Image: {detail} ({result['image_content']})")
             print(f"    E2E {format_ms(result['e2e_ms'])} ms")
+        elif "batch_items" in result:
+            if result["batch_items"] is not None:
+                print(
+                    f"    Batch: {result['batch_succeeded']}/{result['batch_items']} items validated, "
+                    f"{result['batch_audio_bytes']} audio bytes"
+                )
+            print(f"    E2E {format_ms(result['e2e_ms'])} ms")
         elif "transcript_chars" in result:
             if result["transcript_chars"] is not None:
                 empty = f" (empty {stt_label.lower()})" if result["transcript_empty"] else ""
@@ -1326,6 +1463,7 @@ def is_latency_eligible(result):
         and not result["missing_modalities"]
         and ("image_content" not in result or result["image_content"] == "b64-validated")
         and ("transcript_empty" not in result or result["transcript_empty"] is False)
+        and ("batch_failed" not in result or result["batch_failed"] == 0)
     )
 
 
@@ -1433,7 +1571,7 @@ def collect_run(args, tokenizer, modalities, prompts, profile, scorer, iteration
                 ]
             else:
                 futures = [
-                    executor.submit(run_request, i, run_args, prompts[(i - 1) % len(prompts)], modalities, run_id)
+                    executor.submit(run_request, i, run_args, prompt_for_request(run_args, prompts, i), modalities, run_id)
                     for i in range(1, iterations + 1)
                 ]
             results = [None] * iterations
@@ -1501,6 +1639,8 @@ def collect_run(args, tokenizer, modalities, prompts, profile, scorer, iteration
         run["unverified_responses"] = len(valid) - len(latency_valid)
     if args.endpoint in TRANSCRIPTION_ENDPOINTS:
         run["empty_transcripts"] = len(valid) - len(latency_valid)
+    if args.endpoint == "/v1/audio/speech/batch":
+        run["partial_batches"] = len(valid) - len(latency_valid)
     if score_summary is not None:
         run["epp_scores"] = score_summary
     if args.session_length:
@@ -1521,6 +1661,7 @@ def print_run_report(run, args, modalities):
         else "Image edit results" if args.endpoint == "/v1/images/edits"
         else "Image generation results" if args.endpoint == "/v1/images/generations"
         else f"{stt_noun(args.endpoint)} results" if args.endpoint in TRANSCRIPTION_ENDPOINTS
+        else "Batch speech results" if args.endpoint == "/v1/audio/speech/batch"
         else "Rerank results" if args.endpoint == "/v1/rerank"
         else "Text completion results" if args.endpoint == "/v1/completions"
         else "OCR results" if args.endpoint == "/v1/chat/completions" and args.workload == "ocr"
@@ -1570,6 +1711,12 @@ def print_run_report(run, args, modalities):
             f"{run['empty_transcripts']} empty {noun}, "
             f"{len(failures)} failed, {len(missing)} missing requested output"
         )
+    elif args.endpoint == "/v1/audio/speech/batch":
+        print(
+            f"  Responses:    {len(valid)} valid batches, "
+            f"{run.get('partial_batches', 0)} partial, "
+            f"{len(failures)} failed, {len(missing)} missing requested output"
+        )
     else:
         print(f"  Responses:    {len(valid)} valid, {len(failures)} failed, {len(missing)} missing requested output")
     print(f"  Duration:     {run['duration_seconds']:.2f} s  ({iterations / run['duration_seconds']:.2f} requests/s)")
@@ -1589,8 +1736,14 @@ def print_run_report(run, args, modalities):
         ])
         if run["empty_transcripts"]:
             print(f"  {run['empty_transcripts']} empty {noun.lower()}(s) excluded from latency.")
-    elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS:
+    elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS + ("/v1/audio/speech/batch",):
         print_latency_table([("End-to-end", samples["e2e_ms"], "ms")])
+        if args.endpoint == "/v1/audio/speech/batch" and run.get("partial_batches"):
+            print(
+                f"  {run['partial_batches']} partial batch(es) are excluded from latency "
+                "and rankings; the items were not all generated and validated, so "
+                "the batch did less work and must not look fast."
+            )
         if args.endpoint in IMAGE_ENDPOINTS and run["unverified_responses"]:
             print(
                 f"  {run['unverified_responses']} response(s) with unverified content "
@@ -1665,7 +1818,7 @@ def print_run_report(run, args, modalities):
                     (f"First {stt_noun(args.endpoint).lower()} text", [r["ttft_ms"] for r in pod_results if r["ttft_ms"] is not None], "ms"),
                     ("End-to-end", [r["e2e_ms"] for r in pod_results], "ms"),
                 ])
-            elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS:
+            elif args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS + ("/v1/audio/speech/batch",):
                 print_latency_table([("End-to-end", [r["e2e_ms"] for r in pod_results], "ms")])
             elif args.endpoint == "/v1/audio/speech":
                 if args.speech_stream:
@@ -1696,6 +1849,15 @@ def print_run_report(run, args, modalities):
         print("  may warm up across requests. Use a larger fixed corpus for live")
         print("  scorer comparisons so requests overlap long enough to observe load")
         print("  differences.")
+    elif args.endpoint == "/v1/audio/speech/batch":
+        print("  Batch speech is one JSON request carrying the whole item list; every")
+        print("  request sends the same ordered batch (the prompt sequence is the item")
+        print("  list, at most 32 items — the upstream default cap). End-to-end covers")
+        print("  receiving and validating the complete response: one number for the")
+        print("  whole batch, with the items generated concurrently server-side.")
+        print("  Partial batches (some items failed or unvalidated) stay in routing")
+        print("  counts but are excluded from latency and rankings; audio content")
+        print("  itself is never judged.")
     elif args.endpoint in TRANSCRIPTION_ENDPOINTS:
         noun = stt_noun(args.endpoint)
         print(f"  {noun} output is " + ("streaming" if args.transcription_stream else "non-streaming") + "; latency covers the HTTP request")
@@ -1793,13 +1955,14 @@ def print_suite_report(runs, args, modalities):
             f"valid {run['valid_responses']}/{run['iterations']}"
             + (f" ({run['unverified_responses']} unverified)" if "unverified_responses" in run else "")
             + (f" ({run['empty_transcripts']} empty)" if "empty_transcripts" in run else "")
+            + (f" ({run['partial_batches']} partial)" if "partial_batches" in run else "")
         )
         print(
             f"     Load {run['iterations']} requests x {run['concurrency']} concurrent  |  "
             f"{valid_note}  |  "
             f"failed {run['failed_responses']}  |  {run['duration_seconds']:.1f} s"
         )
-        if args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS:
+        if args.endpoint in ("/v1/embeddings", "/v1/rerank") + IMAGE_ENDPOINTS + TRANSCRIPTION_ENDPOINTS + ("/v1/audio/speech/batch",):
             if args.endpoint in TRANSCRIPTION_ENDPOINTS and args.transcription_stream:
                 print(f"     First {stt_noun(args.endpoint).lower()} p50/p99 {suite_value(run, 'ttft_ms', 'p50')}/{suite_value(run, 'ttft_ms', 'p99')} ms")
             print(f"     E2E p50/p99 {suite_value(run, 'e2e_ms', 'p50')}/{suite_value(run, 'e2e_ms', 'p99')} ms")
@@ -1847,6 +2010,11 @@ def print_suite_report(runs, args, modalities):
         print("  Rerank is non-streaming; latency covers the complete response. Validation")
         print("  is shape-level (one result per document, finite scores); ranking quality")
         print("  is not judged. The effective query and document lists are recorded.")
+    elif args.endpoint == "/v1/audio/speech/batch":
+        print("  Batch speech sends the same ordered item list with every request;")
+        print("  end-to-end measures the complete response (all items generated")
+        print("  concurrently server-side and validated). Partial batches are")
+        print("  excluded from latency and rankings.")
     elif args.endpoint in TRANSCRIPTION_ENDPOINTS:
         noun = stt_noun(args.endpoint).lower()
         print(f"  {noun.capitalize()} output is " + ("streaming" if args.transcription_stream else "non-streaming") + f"; latency is reported only for responses with a")
@@ -2022,6 +2190,8 @@ def main():
         modalities = ["transcription"]
     elif args.endpoint == "/v1/audio/speech":
         modalities = ["audio"]
+    elif args.endpoint == "/v1/audio/speech/batch":
+        modalities = ["audio"]
     elif args.endpoint == "/v1/completions":
         modalities = ["text"]
     elif args.endpoint == "/v1/rerank":
@@ -2044,6 +2214,14 @@ def main():
             parser.error(f"cannot read --prompts-file: {error}")
         if not prompts:
             parser.error("--prompts-file has no nonempty lines")
+
+    # Batch speech: the prompt sequence is the item list. The tool caps it
+    # at 32 items, the upstream default limit (tts_batch_max_items).
+    if args.endpoint == "/v1/audio/speech/batch" and not 1 <= len(prompts) <= 32:
+        parser.error(
+            f"/v1/audio/speech/batch sends 1-32 items per request (the upstream "
+            f"default cap); the prompt sequence has {len(prompts)}"
+        )
 
     # Rerank documents: the effective list (file or built-in default) is
     # pinned per run and recorded, because document count and length dominate
@@ -2111,6 +2289,18 @@ def main():
                 "language": args.language if args.endpoint == "/v1/audio/transcriptions" else None,
                 "transcription_hints": [prompt for prompt in prompts if prompt],
                 "transcription_stream": args.transcription_stream,
+            })
+        if args.endpoint == "/v1/audio/speech/batch":
+            # The fixed item list and the batch-level settings, so imported
+            # CLI reports carry the same provenance as dashboard runs and
+            # Compare can check them.
+            payload.update({
+                "model": args.model,
+                "endpoint": endpoint_url(args.url, args.endpoint),
+                "modalities": modalities,
+                "prompts": [prompt for prompt in prompts if prompt],
+                "voice": args.voice or "vivian",
+                "response_format": args.audio_format or "pcm",
             })
         if args.endpoint == "/v1/audio/speech":
             # Delivery mode, so imported CLI reports carry the same provenance

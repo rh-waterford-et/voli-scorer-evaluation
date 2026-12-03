@@ -70,6 +70,8 @@ def normalize_output(document) -> Optional[dict]:
             "prompts": document.get("prompts"),
             "max_tokens": document.get("max_tokens"),
             "rerank_documents": document.get("rerank_documents"),
+            "voice": document.get("voice"),
+            "response_format": document.get("response_format"),
             "runs": document["runs"],
         }
     if "profile" in document and "metrics" in document:
@@ -87,6 +89,8 @@ def normalize_output(document) -> Optional[dict]:
             "prompts": document.get("prompts"),
             "max_tokens": document.get("max_tokens"),
             "rerank_documents": document.get("rerank_documents"),
+            "voice": document.get("voice"),
+            "response_format": document.get("response_format"),
             "runs": [document],
         }
     return None
@@ -278,6 +282,8 @@ class RunStore:
         prompts = None
         max_tokens = None
         rerank_documents = None
+        voice = None
+        response_format = None
         modalities: list = []
         for attempt in meta.get("profiles", []):
             relative = attempt.get("result_file")
@@ -314,6 +320,8 @@ class RunStore:
                 max_tokens = normalized.get("max_tokens")
             if rerank_documents is None:
                 rerank_documents = normalized.get("rerank_documents")
+            voice = voice or normalized.get("voice")
+            response_format = response_format or normalized.get("response_format")
             modalities = modalities or normalized["modalities"] or []
             runs.extend(normalized["runs"])
         if not runs:
@@ -355,7 +363,8 @@ class RunStore:
                 "speech_stream": speech_stream,
                 "workload": workload, "ocr_image": ocr_image,
                 "prompts": prompts, "max_tokens": max_tokens,
-                "rerank_documents": rerank_documents, "runs": runs}
+                "rerank_documents": rerank_documents,
+                "voice": voice, "response_format": response_format, "runs": runs}
 
     def ensure_summary(self, meta: dict) -> Optional[dict]:
         summary = meta.get("summary")

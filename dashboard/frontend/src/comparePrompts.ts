@@ -42,6 +42,28 @@ export function speechModeState(details: RunDetail[]): { mismatch: boolean } {
   return { mismatch: modes.includes(true) && modes.includes(false) }
 }
 
+// Batch speech runs: the recorded batch-level settings are part of the
+// workload. Voice changes conditioning and format changes encoding and
+// transfer time included in client-observed E2E, so differing values make
+// the comparison not equivalent. Scoped to batch speech only.
+export function isSpeechBatchRun(detail: RunDetail): boolean {
+  return detail.params?.endpoint === '/v1/audio/speech/batch' ||
+    (detail.results?.endpoint ?? '').endsWith('/v1/audio/speech/batch')
+}
+
+export function speechBatchSettingsState(details: RunDetail[]): { voiceMismatch: boolean; formatMismatch: boolean } {
+  const batchRuns = details.filter(isSpeechBatchRun)
+  const voiceOf = (detail: RunDetail) => detail.results?.voice ?? detail.params?.voice ?? null
+  const formatOf = (detail: RunDetail) =>
+    detail.results?.response_format ?? detail.params?.audio_format ?? null
+  const voices = new Set(batchRuns.map((detail) => voiceOf(detail)))
+  const formats = new Set(batchRuns.map((detail) => formatOf(detail)))
+  return {
+    voiceMismatch: voices.size > 1,
+    formatMismatch: formats.size > 1,
+  }
+}
+
 // Comparison key for a prompt sequence. A single prompt is its own key; a
 // sequence is serialized as a JSON array so prompt boundaries and order are
 // preserved — one multiline prompt and two cycled prompts never compare equal.
@@ -105,17 +127,51 @@ export function promptOf(detail: RunDetail): string | null {
   // over run parameters: it is what was actually sent, and a dashboard run
   // and a CLI report that sent the same prompts compare equal. Parameters
   // are the fallback when no effective sequence was recorded.
+  //
+  // Batch speech always serializes the full ordered item array, including
+  // one-item batches: a single prompt whose text happens to equal a JSON
+  // array serialization must never collide with a multi-item list.
+  const batch = isSpeechBatchRun(detail)
+  const key = (prompts: string[]) => (batch ? JSON.stringify(prompts) : promptKey(prompts))
   const recorded = detail.results?.prompts
-  if (Array.isArray(recorded) && recorded.length) return promptKey(recorded)
+  if (Array.isArray(recorded) && recorded.length) return key(recorded)
   if (detail.params) {
     const text = (detail.params.prompts_text ?? '').trim()
-    if (text) return promptKey(text.split('\n').map((line) => line.trim()).filter(Boolean))
+    if (text) return key(text.split('\n').map((line) => line.trim()).filter(Boolean))
     const single = (detail.params.prompt ?? '').trim()
-    if (single) return single
+    if (single) return batch ? JSON.stringify([single]) : single
     return isTranscription(detail) ? '(no hint)' : '(script default)'
   }
   if (isTranscription(detail) && Array.isArray(detail.results?.transcription_hints)) {
     return detail.results.transcription_hints.join('\n').trim() || '(no hint)'
   }
   return null
+}
+
+// Route for scorer-caveat selection: dashboard params first, otherwise
+// derived from the imported report's full endpoint URL. The batch speech
+// route is matched explicitly before single speech — an includes() match
+// would resolve imported batch reports to the single-request caveats and
+// lose the token-load diagnostic.
+export function comparisonRouteOf(detail: RunDetail): string {
+  return detail.params?.endpoint ??
+    (detail.results?.endpoint?.includes('/v1/audio/transcriptions')
+      ? '/v1/audio/transcriptions'
+      : detail.results?.endpoint?.endsWith('/v1/audio/translations')
+      ? '/v1/audio/translations'
+      : detail.results?.endpoint?.endsWith('/v1/audio/speech/batch')
+      ? '/v1/audio/speech/batch'
+      : detail.results?.endpoint?.includes('/v1/images/edits')
+      ? '/v1/images/edits'
+      : detail.results?.endpoint?.includes('/v1/images/generations')
+      ? '/v1/images/generations'
+      : detail.results?.endpoint?.includes('/v1/embeddings')
+      ? '/v1/embeddings'
+      : detail.results?.endpoint?.includes('/v1/audio/speech')
+      ? '/v1/audio/speech'
+      : detail.results?.endpoint?.endsWith('/v1/completions')
+      ? '/v1/completions'
+      : detail.results?.endpoint?.endsWith('/v1/rerank')
+      ? '/v1/rerank'
+      : '/v1/chat/completions')
 }

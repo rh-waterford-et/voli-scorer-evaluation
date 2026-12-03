@@ -205,6 +205,25 @@ other endpoints.
   with it. Reusing the same input can warm server caches; edit latency includes
   the upload and response processing. Compare blocks rankings for different
   requested image sizes or edit inputs and warns when these are unknown.
+- `/v1/audio/speech/batch` sends one JSON request carrying the whole item
+  list: the prompt sequence is the batch (a single prompt is a one-item
+  batch; the multi-prompt list is one item per nonempty line, at most 32 —
+  the upstream default cap), and every request sends the same ordered
+  batch. Voice and format are pinned and recorded like single speech. The
+  response is one JSON document with per-item base64 audio, per-item usage
+  and success/error status; validation requires exactly one result per
+  submitted index (identity, not just count) and validates each item's
+  audio with the non-streaming speech rules. Partial batches (some items
+  failed or unvalidated) stay in routing counts but are excluded from
+  latency, rankings, live histograms and HTML export histograms — the
+  excluded count is visible as a Partial column in the run view and the
+  HTML export and beside valid/failed in the CLI reports; a batch with
+  zero validated items fails with its 0/N counts recorded. End-to-end is the only metric — one
+  number for the whole batch, with the items generated concurrently
+  server-side. Compare blocks winner highlighting for differing item
+  lists (prompts), voices or formats. On current router `main` the path is
+  forwarded unparsed through the passthrough fallback, so token-load is
+  diagnostic for it — see the scorer caveats.
 - `/v1/audio/transcriptions` uploads one complete audio file. Batch reports
   end-to-end latency; streaming output also reports time to first transcript
   text and text chunk gaps. Timings include the upload, not multipart

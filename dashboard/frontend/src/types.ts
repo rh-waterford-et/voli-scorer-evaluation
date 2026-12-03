@@ -102,6 +102,7 @@ export interface ScriptRun {
   validated_responses?: number
   unverified_responses?: number
   empty_transcripts?: number
+  partial_batches?: number
   routing: Record<string, number>
   metrics: Record<string, MetricSummary>
   results?: RequestResult[]
@@ -128,6 +129,7 @@ export interface RunSummary {
   failed: number
   unverified?: number
   empty_transcripts?: number
+  partial_batches?: number
 }
 
 export interface InputFileInfo {
@@ -201,6 +203,9 @@ export interface ResultsDoc {
   max_tokens?: number | null
   // /v1/rerank workload provenance written by the script
   rerank_documents?: string[] | null
+  // /v1/audio/speech/batch provenance written by the script
+  voice?: string | null
+  response_format?: string | null
   // OCR chat-workload provenance written by the script; a missing workload
   // on a chat run means the plain chat workload
   workload?: string | null

@@ -20,7 +20,7 @@ import { useTheme } from '../theme'
 import type { ProfilesCheckResponse, RunDetail, ScriptRun } from '../types'
 import { comparisonState } from '../comparisonPolicy'
 import { METRIC_LABELS, METRIC_ORDER, fmtMs, loadLabel } from '../format'
-import { isTranscription, promptOf, transcriptionModeState, speechModeState, documentsOf, isOcrChat, chatWorkloadState, ocrImageHashOf } from '../comparePrompts'
+import { isTranscription, promptOf, transcriptionModeState, speechModeState, speechBatchSettingsState, comparisonRouteOf, documentsOf, isOcrChat, chatWorkloadState, ocrImageHashOf } from '../comparePrompts'
 
 type Stat = 'mean' | 'p50' | 'p99'
 
@@ -88,25 +88,7 @@ export default function Compare() {
   // real endpoint mismatch is flagged separately by the confounder check).
   const comparisonEndpoint = useMemo(() => {
     if (!details.length) return null
-    const first = details[0]
-    return first.params?.endpoint ??
-      (first.results?.endpoint?.includes('/v1/audio/transcriptions')
-        ? '/v1/audio/transcriptions'
-        : first.results?.endpoint?.endsWith('/v1/audio/translations')
-        ? '/v1/audio/translations'
-        : first.results?.endpoint?.includes('/v1/images/edits')
-        ? '/v1/images/edits'
-        : first.results?.endpoint?.includes('/v1/images/generations')
-        ? '/v1/images/generations'
-        : first.results?.endpoint?.includes('/v1/embeddings')
-        ? '/v1/embeddings'
-        : first.results?.endpoint?.includes('/v1/audio/speech')
-        ? '/v1/audio/speech'
-        : first.results?.endpoint?.endsWith('/v1/completions')
-        ? '/v1/completions'
-        : first.results?.endpoint?.endsWith('/v1/rerank')
-        ? '/v1/rerank'
-        : '/v1/chat/completions')
+    return comparisonRouteOf(details[0])
   }, [details])
 
   useEffect(() => {
@@ -299,6 +281,13 @@ export default function Compare() {
     // (incremental drain vs complete generation before the body), so the
     // comparison is not equivalent.
     mismatched.push('speech mode (streaming vs non-streaming)')
+  }
+  const batchSettings = speechBatchSettingsState(details)
+  if (batchSettings.voiceMismatch) {
+    mismatched.push('batch voice')
+  }
+  if (batchSettings.formatMismatch) {
+    mismatched.push('batch audio format')
   }
   if (transcriptionModes.unknown) {
     comparisonWarnings.push('Some transcription runs have unknown streaming mode; comparison may not be equivalent.')

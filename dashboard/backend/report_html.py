@@ -165,6 +165,7 @@ def _endpoint_flags(route: Optional[str]) -> dict:
         "completions": route == "/v1/completions",
         "rerank": route == "/v1/rerank",
         "speech": route == "/v1/audio/speech",
+        "speech_batch": route == "/v1/audio/speech/batch",
     }
 
 
@@ -178,6 +179,7 @@ def is_latency_eligible(result: dict) -> bool:
         and not result.get("missing_modalities")
         and ("image_content" not in result or result.get("image_content") == "b64-validated")
         and ("transcript_empty" not in result or result.get("transcript_empty") is False)
+        and ("batch_failed" not in result or result.get("batch_failed") == 0)
     )
 
 
@@ -555,6 +557,7 @@ def _summary_panel(runs: list, flags: dict) -> str:
     has_text = any(_samples(run, "ttft_ms") > 0 for run in runs)
     show_unverified = any(run.get("unverified_responses") is not None for run in runs)
     show_empty = any(run.get("empty_transcripts") is not None for run in runs)
+    show_partial = any(run.get("partial_batches") is not None for run in runs)
 
     heads = ["Profile", "Scorer", "Load", "Valid", "Failed"]
     renders = [
@@ -576,6 +579,11 @@ def _summary_panel(runs: list, flags: dict) -> str:
     if show_empty:
         heads.append("Empty")
         renders.append(lambda run: fmt_int(run.get("empty_transcripts") or 0))
+    if show_partial:
+        heads.append("Partial")
+        renders.append(
+            lambda run: fmt_int(run.get("partial_batches") or 0),
+        )
     if has_audio:
         heads += ["TTFA p50", "TTFA p99"]
         renders += [
@@ -724,6 +732,12 @@ def _header_panel(detail: dict, params: dict, results: dict, route: Optional[str
         # Missing field means streaming: every pre-mode-field speech run was.
         stream = results.get("speech_stream", params.get("speech_stream"))
         lines.append(f'speech <code>{"streaming" if stream is not False else "non-streaming"}</code>')
+    if flags["speech_batch"] and isinstance(results.get("prompts"), list):
+        lines.append(f'batch items <code>{len(results["prompts"])}</code>')
+        if results.get("voice") is not None:
+            lines.append(f'voice <code>{esc(str(results["voice"]))}</code>')
+        if results.get("response_format") is not None:
+            lines.append(f'format <code>{esc(str(results["response_format"]))}</code>')
     if params.get("url"):
         lines.append(f'gateway <code>{esc(params["url"])}</code>')
     if params.get("namespace"):

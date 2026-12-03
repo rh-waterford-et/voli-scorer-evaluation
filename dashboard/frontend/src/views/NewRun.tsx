@@ -20,6 +20,7 @@ interface Load {
 
 const MODEL_PLACEHOLDERS = {
   '/v1/audio/speech': 'e.g. qwen3-tts',
+  '/v1/audio/speech/batch': 'e.g. qwen3-tts',
   '/v1/chat/completions': 'e.g. qwen3-omni',
   '/v1/completions': 'e.g. Qwen/Qwen3-8B',
   '/v1/embeddings': 'e.g. qwen3-embedding',
@@ -66,6 +67,7 @@ export default function NewRun() {
   const [seriesOptions, setSeriesOptions] = useState<string[]>([])
   type RunEndpoint =
     | '/v1/audio/speech'
+    | '/v1/audio/speech/batch'
     | '/v1/chat/completions'
     | '/v1/completions'
     | '/v1/embeddings'
@@ -429,8 +431,8 @@ export default function NewRun() {
     }
     if (endpoint === '/v1/audio/transcriptions' || endpoint === '/v1/audio/translations') params.transcription_stream = transcriptionStream
     if (endpoint === '/v1/audio/speech') params.speech_stream = speechStream
-    if (endpoint === '/v1/audio/speech' && voice.trim()) params.voice = voice.trim()
-    if (endpoint === '/v1/audio/speech' && audioFormat.trim()) params.audio_format = audioFormat.trim()
+    if ((endpoint === '/v1/audio/speech' || endpoint === '/v1/audio/speech/batch') && voice.trim()) params.voice = voice.trim()
+    if ((endpoint === '/v1/audio/speech' || endpoint === '/v1/audio/speech/batch') && audioFormat.trim()) params.audio_format = audioFormat.trim()
     if (endpoint === '/v1/chat/completions' && !isOcr && voice.trim()) params.voice = voice.trim()
     if (endpoint === '/v1/chat/completions' && !isOcr && audioFormat.trim()) params.audio_format = audioFormat.trim()
     if (sessionLength >= 2) {
@@ -571,6 +573,7 @@ export default function NewRun() {
               <option value="/v1/embeddings">/v1/embeddings (text embeddings)</option>
               <option value="/v1/rerank">/v1/rerank (rerank)</option>
               <option value="/v1/audio/speech">/v1/audio/speech (TTS)</option>
+              <option value="/v1/audio/speech/batch">/v1/audio/speech/batch (multi-item TTS)</option>
               <option value="/v1/audio/transcriptions">/v1/audio/transcriptions (speech to text)</option>
               <option value="/v1/audio/translations">/v1/audio/translations (speech translation)</option>
               <option value="/v1/images/generations">/v1/images/generations (image generation)</option>
@@ -832,7 +835,7 @@ export default function NewRun() {
             )}
           </div>
           )}
-          {(endpoint === '/v1/audio/speech' || (isChat && !isOcr)) && <>
+          {(endpoint === '/v1/audio/speech' || endpoint === '/v1/audio/speech/batch' || (isChat && !isOcr)) && <>
           <div>
             <label>
               Voice (optional)
@@ -927,7 +930,9 @@ export default function NewRun() {
           <div style={{ marginTop: 12 }}>
             <label>
               Prompt
-              {endpoint === '/v1/audio/translations' ? (
+              {endpoint === '/v1/audio/speech/batch' ? (
+                <HelpHint text="One batch item. Every request sends the same complete item list: this single prompt is a one-item batch, and the multi-prompt list (one item per nonempty line, at most 32 — the upstream default cap) is the batch. Voice and format are pinned and recorded with the run." />
+              ) : endpoint === '/v1/audio/translations' ? (
                 <HelpHint text="Optional translation hint. Sent only when filled; left empty, no hint is sent. For other endpoints this is the request input." />
               ) : endpoint === '/v1/audio/transcriptions' ? (
                 <HelpHint text="Optional recognition hint for transcription. Sent only when filled; left empty, no hint is sent. For other endpoints this is the request input." />

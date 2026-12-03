@@ -301,6 +301,8 @@ export default function RunView() {
         ? '/v1/audio/transcriptions'
         : detail.results.endpoint?.endsWith('/v1/audio/translations')
         ? '/v1/audio/translations'
+        : detail.results.endpoint?.endsWith('/v1/audio/speech/batch')
+        ? '/v1/audio/speech/batch'
         : detail.results.endpoint?.includes('/v1/images/edits')
         ? '/v1/images/edits'
         : detail.results.endpoint?.includes('/v1/images/generations')
@@ -388,6 +390,7 @@ export default function RunView() {
   const isRerank = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/rerank')
   // Speech delivery mode: exact route match (never the batch endpoint).
   const isSpeech = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/audio/speech')
+  const isSpeechBatch = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/audio/speech/batch')
   // A chat run's workload: "ocr" when recorded, otherwise plain chat.
   const isOcr = (detail?.results?.endpoint ?? detail?.params?.endpoint ?? '').endsWith('/v1/chat/completions') &&
     (detail?.results?.workload ?? detail?.params?.workload) === 'ocr'
@@ -464,6 +467,14 @@ export default function RunView() {
       render: (r) => r.empty_transcripts ?? 0,
     })
   }
+  if (runs.some((run) => run.partial_batches != null)) {
+    columns.push({
+      key: 'partial', label: 'Partial', align: 'right',
+      title: 'Valid batches excluded from latency: some items failed or were not validated',
+      sort: (r) => r.partial_batches ?? 0,
+      render: (r) => r.partial_batches ?? 0,
+    })
+  }
   if (hasAudio) {
     columns.push(
       { key: 'ttfa_p50', label: 'TTFA p50', title: 'Time to first audio event, ms — client-observed (median)', align: 'right', sort: (r) => metricOf(r, 'ttfa_ms', 'p50'), render: (r) => fmtMs(metricOf(r, 'ttfa_ms', 'p50')) },
@@ -495,7 +506,8 @@ export default function RunView() {
       ?.filter((request) =>
         request.status === 'ok' && !request.missing_modalities?.length &&
         (!('image_content' in request) || request.image_content === 'b64-validated') &&
-        (!('transcript_chars' in request) || !request.transcript_empty),
+        (!('transcript_chars' in request) || !request.transcript_empty) &&
+        (!('batch_failed' in request) || !request.batch_failed),
       )
       .flatMap((request) => {
         const value = (request as any)[histoMetric]
@@ -573,6 +585,9 @@ export default function RunView() {
               )}
               {isRerank && detail.results.rerank_documents != null && (
                 <> · documents <code>{detail.results.rerank_documents.length}</code></>
+              )}
+              {isSpeechBatch && detail.results.prompts != null && (
+                <> · batch items <code>{detail.results.prompts.length}</code></>
               )}
               {isTranscription && <> · {endpointString.endsWith('/v1/audio/translations') ? 'translation' : 'transcription'} <code>{(detail.results.transcription_stream ?? params?.transcription_stream) == null ? 'unknown' : (detail.results.transcription_stream ?? params?.transcription_stream) ? 'streaming' : 'batch'}</code></>}
               {isSpeech && <> · speech <code>{(detail.results.speech_stream ?? params?.speech_stream) === false ? 'non-streaming' : 'streaming'}</code></>}
