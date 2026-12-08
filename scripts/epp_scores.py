@@ -236,7 +236,8 @@ class ScoreRecords:
                 candidate.setdefault("selected", None)
                 candidate.setdefault("weighted_total", None)
                 names = set(scorers) | set(candidate["scores"])
-                complete = config_known and bool(names)
+                # A known picker-only profile has an empty sum of zero.
+                complete = config_known
                 for name in sorted(names):
                     score = candidate["scores"].setdefault(name, {"raw": None})
                     settings = scorers.get(name, {})

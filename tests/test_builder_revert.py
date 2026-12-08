@@ -1,4 +1,4 @@
-"""Revert restores the backed-up ConfigMap, key and container.
+"""Builder apply and revert jobs against the fake cluster.
 
 The original bug: start_revert ignored the backup's saved ConfigMap and
 key (re-discovering them from the deployment) and hardcoded the container
@@ -73,7 +73,7 @@ def make_configmap(name, key, text):
     }
 
 
-class BuilderRevertTests(unittest.TestCase):
+class BuilderJobTests(unittest.TestCase):
     def setUp(self):
         self._cleanup = tempfile.TemporaryDirectory()
         self.addCleanup(self._cleanup.cleanup)
@@ -118,17 +118,19 @@ class BuilderRevertTests(unittest.TestCase):
             NAMESPACE, DEPLOYMENT, "test operation", **extra,
         )
 
-    def run_revert(self, backup_id, timeout=20.0):
-        job_id = self.manager.start_revert(backup_id)
+    def run_revert(self, backup_id):
+        return self.wait_for_job(self.manager.start_revert(backup_id))
+
+    def wait_for_job(self, job_id, timeout=20.0):
         deadline = time.monotonic() + timeout
         while True:
             view = self.manager.get_job(job_id)
             if view is None:
-                self.fail("revert job disappeared")
+                self.fail("builder job disappeared")
             if view["status"] != "running":
                 return view
             if time.monotonic() >= deadline:
-                self.fail("revert job did not finish in time")
+                self.fail("builder job did not finish in time")
             time.sleep(0.05)
 
     def steps_of(self, view):
@@ -136,6 +138,47 @@ class BuilderRevertTests(unittest.TestCase):
 
     def state(self):
         return json.loads(self.state_path.read_text())
+
+    def test_picker_only_profiles_can_be_created_and_edited(self):
+        self.seed_state(container="epp")
+        state = self.state()
+        configmap = state["configmaps"][f"{NAMESPACE}/discovered-cm"]
+        configmap["data"]["discovered.yaml"] = """apiVersion: llm-d.ai/v1
+plugins:
+  - type: header-profile-handler
+  - name: score
+    type: queue-scorer
+  - name: picker
+    type: max-score-picker
+schedulingProfiles:
+  - name: scored
+    plugins:
+      - pluginRef: score
+        weight: 1
+      - pluginRef: picker
+"""
+        self.state_path.write_text(json.dumps(state))
+        for action, profile in (("create", "round-robin"), ("edit", "scored")):
+            with self.subTest(action=action):
+                request = builder.BuilderRequest(
+                    namespace=NAMESPACE, epp_deployment=DEPLOYMENT,
+                    operation=builder.BuilderOperation(action=action, profile=profile, picker="picker"),
+                )
+                preview = builder.preview_operation(request)
+                self.assertTrue(preview["ok"], preview["errors"])
+                self.assertIn("no scorers", preview["summary"])
+                view = self.wait_for_job(self.manager.start_apply(request))
+                self.assertEqual(view["status"], "done", view.get("error"))
+                text = self.state()["configmaps"][f"{NAMESPACE}/discovered-cm"]["data"]["discovered.yaml"]
+                config = builder.load_config(text)
+                saved = next(p for p in config["schedulingProfiles"] if p["name"] == profile)
+                self.assertEqual(saved["plugins"], [{"pluginRef": "picker"}])
+                self.assertEqual(json.loads(self.script_map.read_text())["profiles"][profile], "no scorers")
+
+        request.operation.picker = "unknown-picker"
+        preview = builder.preview_operation(request)
+        self.assertFalse(preview["ok"])
+        self.assertTrue(any("not a picker instance" in error for error in preview["errors"]))
 
     def test_revert_patches_the_saved_configmap_and_key(self):
         # Discovery resolves discovered-cm / discovered.yaml; the backup

@@ -519,6 +519,7 @@ export default function Builder() {
           </div>
 
           <h3>Scorers</h3>
+          {!rows.some((row) => row.name) && <p className="muted">No scorers. The picker receives equal scores.</p>}
           {rows.map((row, index) => (
             <div key={index} className="load-row">
               <select value={row.name} onChange={(e) => updateRow(index, { name: e.target.value })}>
@@ -537,7 +538,7 @@ export default function Builder() {
                 value={row.weight}
                 onChange={(e) => updateRow(index, { weight: Number(e.target.value) })}
               />
-              <button disabled={rows.length === 1} onClick={() => setRows(rows.filter((_, i) => i !== index))}>
+              <button onClick={() => setRows(rows.filter((_, i) => i !== index))}>
                 remove
               </button>
             </div>

@@ -124,6 +124,24 @@ class ScoreRecordsTests(unittest.TestCase):
                 self.assertEqual(result["status"], "partial")
                 self.assertIn("malformed candidate totals", result["decisions"][0]["issues"])
 
+    def test_picker_only_profile_matches_zero_totals_with_known_config(self):
+        self.totals({A: 0, B: 0})
+        self.picked("tts-a")
+        request = {"request_id_sent": "request-a"}
+        result = self.records.matched(request, {}, True)
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual([endpoint["computed_total"] for endpoint in result["decisions"][0]["endpoints"]], [0, 0])
+        self.assertEqual(self.records.matched(request, {}, False)["status"], "partial")
+
+    def test_picker_only_profile_still_requires_logged_zero_totals(self):
+        for totals in ({}, {A: 0.5}):
+            with self.subTest(totals=totals):
+                self.records = ScoreRecords(NAMESPACE)
+                self.totals(totals)
+                self.picked("tts-a")
+                result = self.records.matched({"request_id_sent": "request-a"}, {}, True)
+                self.assertEqual(result["status"], "partial")
+
     def test_logged_totals_are_checked_against_computed_totals(self):
         self.raw(0.75)
         self.totals({A: 0.125})

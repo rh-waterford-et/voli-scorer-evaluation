@@ -280,13 +280,9 @@ def validate_operation(state: dict, operation: BuilderOperation):
     if operation.action == "create":
         if operation.profile in existing:
             errors.append(f"A profile named {operation.profile!r} already exists.")
-        if not operation.scorers:
-            errors.append("A new profile needs at least one scorer.")
     elif operation.action == "edit":
         if operation.profile not in existing:
             errors.append(f"Profile {operation.profile!r} does not exist.")
-        if not operation.scorers:
-            errors.append("A profile needs at least one scorer.")
     elif operation.action == "delete":
         if operation.profile not in existing:
             errors.append(f"Profile {operation.profile!r} does not exist.")
@@ -663,9 +659,10 @@ class ApplyJob:
     def _execute(self) -> None:
         fetched: dict = {}
         new_text: Optional[str] = None
+        expected_picker: Optional[str] = None
 
         def do_check() -> Optional[str]:
-            nonlocal fetched, new_text
+            nonlocal fetched, new_text, expected_picker
             fetched = fetch_config(
                 self._namespace,
                 self._epp_deployment,
@@ -687,7 +684,7 @@ class ApplyJob:
             if self.kind == "revert":
                 return None
             assert self._operation is not None
-            new_text, _picker = resolve_operation(fetched, self._operation)
+            new_text, expected_picker = resolve_operation(fetched, self._operation)
             return None
 
         def do_backup() -> str:
@@ -770,7 +767,11 @@ class ApplyJob:
                 raise RuntimeError(
                     f"Live scorers for {operation.profile!r} do not match the requested ones."
                 )
-            return f"{operation.profile!r} present with the requested scorers"
+            if profile["picker"] != expected_picker:
+                raise RuntimeError(
+                    f"Live picker for {operation.profile!r} does not match {expected_picker!r}."
+                )
+            return f"{operation.profile!r} present with the requested scorers and picker"
 
         def do_sync() -> str:
             fetched_after = fetch_config(
