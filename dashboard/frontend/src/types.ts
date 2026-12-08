@@ -89,6 +89,14 @@ export interface RequestResult {
   session_token_sent?: string | null
 }
 
+export interface RoutingSummary {
+  total: number
+  serving: Record<string, number>
+  serving_note: string
+  selections: Record<string, number>
+  selection_note: string
+}
+
 export interface ScriptRun {
   run_id: string
   profile: string
@@ -104,6 +112,7 @@ export interface ScriptRun {
   empty_transcripts?: number
   partial_batches?: number
   routing: Record<string, number>
+  routing_summary?: RoutingSummary
   metrics: Record<string, MetricSummary>
   results?: RequestResult[]
   epp_scores?: EppScoreSummary

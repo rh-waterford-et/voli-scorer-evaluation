@@ -24,6 +24,7 @@ import cluster
 import report_html
 import runner
 from paths import FRONTEND_DIST
+from routing_summary import summarize_routing
 from store import RunStore, normalize_output, summarize_output
 
 app = FastAPI(title="VOLI scorer-evaluation dashboard")
@@ -472,8 +473,7 @@ def _report_detail(run_id: str) -> dict:
     }
 
 
-@app.get("/api/runs/{run_id}")
-def get_run(run_id: str):
+def _stored_run_detail(run_id: str):
     if run_id.startswith("report:"):
         return _report_detail(run_id)
     live = manager.get(run_id)
@@ -487,6 +487,16 @@ def get_run(run_id: str):
     return detail
 
 
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: str):
+    detail = _stored_run_detail(run_id)
+    params = detail.get("params") or {}
+    for run in (detail.get("results") or {}).get("runs") or []:
+        if isinstance(run, dict):
+            run["routing_summary"] = summarize_routing(run, params)
+    return detail
+
+
 @app.get("/api/runs/{run_id}/export")
 def export_run_html(run_id: str):
     """Offline HTML export: one self-contained file per run.
@@ -497,17 +507,7 @@ def export_run_html(run_id: str):
     failed or cancelled runs with saved results export and are labeled as
     partial. Works for dashboard runs and imported reports alike.
     """
-    if run_id.startswith("report:"):
-        detail = _report_detail(run_id)
-    else:
-        live = manager.get(run_id)
-        meta = live.meta if live is not None else store.load_meta(run_id)
-        if meta is None:
-            raise HTTPException(status_code=404, detail="run not found")
-        detail = dict(meta)
-        results = store.load_results(meta)
-        if results is not None:
-            detail["results"] = results
+    detail = _stored_run_detail(run_id)
     if detail.get("status") in ("queued", "running"):
         raise HTTPException(status_code=409, detail="run is still in progress")
     if not ((detail.get("results") or {}).get("runs") or []):

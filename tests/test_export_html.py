@@ -456,6 +456,34 @@ class ExportEndpointTests(unittest.TestCase):
         self.store.save(meta)
         return run_id
 
+    def test_read_and_export_derive_routing_from_saved_data(self):
+        run_id = self._persist_run()
+        meta = self.store.load_meta(run_id)
+        meta["params"].update(no_backend_lookup=False, epp_scores=True)
+        self.store.save(meta)
+        path = self.store.run_dir(run_id) / meta["profiles"][0]["result_file"]
+        saved = json.loads(path.read_text())
+        run = saved["runs"][0]
+        requests = [
+            {"iteration": i, "status": "ok", "epp_scores": {"status": "matched", "decisions": [
+                {"endpoints": [{"pod": pod, "endpoint_id": f"ns/{pod}-rank-0", "selected": True}]}
+            ]}}
+            for i, pod in enumerate(("tts-a", "tts-b"), 1)
+        ]
+        run.update(iterations=2, routing={"unknown": 2}, results=requests)
+        path.write_text(json.dumps(saved))
+        with patch.object(dashboard_app, "store", self.store):
+            detail = dashboard_app.get_run(run_id)
+            export = dashboard_app.export_run_html(run_id).body.decode()
+        summary = detail["results"]["runs"][0]["routing_summary"]
+        self.assertEqual(summary["selections"], {"tts-a": 1, "tts-b": 1})
+        self.assertEqual(summary["serving"], {})
+        self.assertIn(summary["selection_note"], export)
+        self.assertIn(summary["serving_note"], export)
+        self.assertIn('<h3>Serving-pod attribution</h3>', export)
+        self.assertIn('<h3>EPP selections</h3>', export)
+        self.assertEqual(json.loads(path.read_text()), saved)
+
     def test_completed_run_exports_html(self):
         run_id = self._persist_run()
         with patch.object(dashboard_app, "store", self.store):

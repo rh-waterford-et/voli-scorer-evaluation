@@ -25,15 +25,14 @@ function metricOf(run: ScriptRun, metric: string, stat: 'mean' | 'p50' | 'p99') 
   return run.metrics?.[metric]?.[stat] ?? null
 }
 
-function RoutingTable({ run }: { run: ScriptRun }) {
-  const total = Object.values(run.routing).reduce((a, b) => a + b, 0)
-  const entries = Object.entries(run.routing).sort((a, b) => b[1] - a[1])
-  if (!entries.length) return <div className="muted">No routing data.</div>
+function RoutingTable({ counts, total, label }: { counts: Record<string, number>; total: number; label: string }) {
+  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  if (!entries.length) return null
   return (
     <table className="data">
       <thead>
         <tr>
-          <th>Pod</th>
+          <th>{label}</th>
           <th className="num">Count</th>
           <th className="num">Share</th>
           <th style={{ width: 200 }} />
@@ -42,7 +41,7 @@ function RoutingTable({ run }: { run: ScriptRun }) {
       <tbody>
         {entries.map(([pod, count]) => (
           <tr key={pod}>
-            <td className="mono">{shortPod(pod)}</td>
+            <td className="mono" title={pod}>{pod}</td>
             <td className="num">{count}</td>
             <td className="num">{fmtPercent(count, total)}</td>
             <td>
@@ -243,8 +242,16 @@ function RunDetailPanel({ run, isTranscription, isCompletions }: { run: ScriptRu
     <div className="run-detail">
       <h3>Latency metrics</h3>
       <FullMetricsTable run={run} isTranscription={isTranscription} isCompletions={isCompletions} />
-      <h3>Routing</h3>
-      <RoutingTable run={run} />
+      {run.routing_summary && (
+        <>
+          <h3>Serving-pod attribution</h3>
+          <p className="muted">{run.routing_summary.serving_note}</p>
+          <RoutingTable counts={run.routing_summary.serving} total={run.routing_summary.total} label="Pod" />
+          <h3>EPP selections</h3>
+          <p className="muted">{run.routing_summary.selection_note}</p>
+          <RoutingTable counts={run.routing_summary.selections} total={run.routing_summary.total} label="Pod or endpoint ID" />
+        </>
+      )}
       {run.epp_scores && (
         <>
           <h3>EPP score collection</h3>

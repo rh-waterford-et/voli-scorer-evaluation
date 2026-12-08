@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Optional
 
 from paths import SCRIPTS_DIR
+from routing_summary import summarize_routing
 
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
@@ -483,25 +484,19 @@ def _metrics_table(run: dict, flags: dict) -> str:
     )
 
 
-def _routing_table(run: dict) -> str:
-    routing = run.get("routing") or {}
-    entries = sorted(
-        ((str(pod), int(count)) for pod, count in routing.items() if _num(count)),
-        key=lambda entry: entry[1],
-        reverse=True,
-    )
-    if not entries:
-        return '<p class="muted">No routing data.</p>'
-    total = sum(count for _, count in entries)
+def _routing_table(counts: dict, total: int, label: str) -> str:
+    if not counts:
+        return ""
+    entries = sorted(counts.items(), key=lambda entry: (-entry[1], entry[0]))
     rows = []
     for pod, count in entries:
         rows.append(
-            f'<tr><td class="mono">{esc(short_pod(pod))}</td><td class="num">{count}</td>'
+            f'<tr><td class="mono" title="{esc(pod)}">{esc(pod)}</td><td class="num">{count}</td>'
             f'<td class="num">{fmt_percent(count, total)}</td>'
             f'<td><div class="bar-track"><div class="bar" style="width: {(count / total) * 100:.1f}%"></div></div></td></tr>'
         )
     return (
-        '<table class="data"><thead><tr><th>Pod</th><th class="num">Count</th>'
+        f'<table class="data"><thead><tr><th>{esc(label)}</th><th class="num">Count</th>'
         '<th class="num">Share</th><th style="width: 200px"></th></tr></thead>'
         f'<tbody>{"".join(rows)}</tbody></table>'
     )
@@ -530,13 +525,20 @@ def _session_summary(run: dict) -> str:
     return "".join(lines)
 
 
-def _profile_section(run: dict, flags: dict) -> str:
+def _profile_section(run: dict, flags: dict, params: dict) -> str:
     valid = run.get("validated_responses", run.get("valid_responses"))
     summary = (
         f"{esc(run.get('profile') or '?')} · {load_label(run)} · "
         f"valid {fmt_int(valid)}/{fmt_int(run.get('iterations'))}"
     )
-    parts = ["<h3>Latency metrics</h3>", _metrics_table(run, flags), "<h3>Routing</h3>", _routing_table(run)]
+    routing = summarize_routing(run, params)
+    parts = [
+        "<h3>Latency metrics</h3>", _metrics_table(run, flags),
+        "<h3>Serving-pod attribution</h3>", f'<p class="muted">{esc(routing["serving_note"])}</p>',
+        _routing_table(routing["serving"], routing["total"], "Pod"),
+        "<h3>EPP selections</h3>", f'<p class="muted">{esc(routing["selection_note"])}</p>',
+        _routing_table(routing["selections"], routing["total"], "Pod or endpoint ID"),
+    ]
     record = run.get("epp_scores")
     if record:
         coverage = ", ".join(f"{fmt_int(value)} {esc(key)}" for key, value in (record.get("coverage") or {}).items())
@@ -897,7 +899,7 @@ def render_run_html(detail: dict) -> str:
         '<div class="panel"><h2>Profile details</h2>'
         "<p class='muted'>Expand a profile for full metrics, routing, EPP score collection, "
         "and per-request details.</p>"
-        f'{"".join(_profile_section(run, flags) for run in runs)}</div>',
+        f'{"".join(_profile_section(run, flags, params) for run in runs)}</div>',
         _footer(),
     ]
     return (
