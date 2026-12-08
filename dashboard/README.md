@@ -13,7 +13,7 @@ and runs the benchmark as a subprocess.
 
 | Area | Details |
 |---|---|
-| New run | Select profiles (built-in map or live cluster ConfigMap), load settings (`--run NxC`), prompts, and common flags. "Show command" previews the command lines; uploads use a placeholder for the file. Nothing is pre-selected; `default` (no `EPP-Profile` header → cluster's default profile) is an explicit opt-in listed last. |
+| New run | Select profiles (built-in map or live cluster ConfigMap), load settings (`--run NxC`), prompts, and common flags. "Show command" previews the command lines; uploads use a placeholder for the file. Nothing is pre-selected; `default` (no profile selection header → cluster's default profile) is an explicit opt-in listed last. |
 | Live progress | Per-profile status, the script's progress lines, and the full stdout/stderr log stream (SSE). Cancel mid-run. |
 | Results | Sortable table per profile × load (TTFA/TTFT/TPOT/E2E, mean/p50/p99), expandable to full metrics, pod routing distribution, and per-request details including raw EPP scores, weighted contributions, and picker selection. |
 | Charts | p50/p99 comparison bars across profile-runs; latency histograms per run. |
@@ -51,6 +51,16 @@ even with no cluster settings. When cluster details are available, a separate
 live check refines the warnings; a slow or unavailable cluster does not delay
 the local warnings. Refreshing profiles rechecks the displayed list. Results
 and Compare also show local warnings while their live check is pending.
+
+**Profile selection header.** In New Run, **Load from cluster** reads the
+header and profiles from the same EPP ConfigMap. The optional override takes
+priority. Offline runs use `EPP-Profile` unless you override it. A discovered
+header handler with no name uses `x-llm-d-epp-profile` (llm-d-router v1.0/v1.1).
+The `default` choice sends no selection header and shows the cluster fallback
+when known. The tool reserves that choice even when the cluster has a separate
+profile named `default`. With one effective profile, the dashboard offers
+only the cluster default. JSON and HTML exports record the header sent by
+named runs.
 
 ## Safety / access model
 

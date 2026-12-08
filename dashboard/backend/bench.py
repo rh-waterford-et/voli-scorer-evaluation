@@ -8,10 +8,17 @@ that are not in the script's built-in PROFILE_SCORERS map -- and repeated
 than one load setting.
 """
 
+import sys
 from pathlib import Path
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
+
+from paths import SCRIPTS_DIR
+
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+from request_headers import DEFAULT_PROFILE_HEADER, validate_headers
 
 ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/audio/speech/batch", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank")
 
@@ -30,8 +37,9 @@ class RunParams(BaseModel):
     model: str = Field(default="qwen3-tts", min_length=1)
     url: str = Field(default="http://10.6.62.51:31670", min_length=1)
     # Required: the caller picks profiles explicitly. "default" is a valid
-    # choice (it sends no EPP-Profile header), but it is never implied.
+    # choice (it sends no selection header), but it is never implied.
     profiles: list[str] = Field(min_length=1)
+    profile_header: str = DEFAULT_PROFILE_HEADER
     runs: list[LoadSetting] = Field(default_factory=lambda: [LoadSetting()], min_length=1)
 
     prompt: Optional[str] = None
@@ -84,6 +92,7 @@ class RunParams(BaseModel):
 
     @model_validator(mode="after")
     def _check(self):
+        validate_headers(self.profile_header, self.session_header, bool(self.session_length))
         ocr_chat = self.endpoint == "/v1/chat/completions" and self.workload == "ocr"
         if self.workload is not None and self.endpoint != "/v1/chat/completions":
             raise ValueError("workload applies only to /v1/chat/completions runs")
@@ -152,6 +161,7 @@ class RunParams(BaseModel):
             "--timeout", str(self.timeout),
             "--output-json", str(result_path),
         ]
+        argv += ["--profile-header", self.profile_header]
         argv += self.prompt_args(prompts_path)
         argv += self.documents_args(documents_path)
         for setting in self.runs:

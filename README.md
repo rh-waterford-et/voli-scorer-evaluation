@@ -158,6 +158,14 @@ dashboard/.venv/bin/uvicorn app:app --app-dir dashboard/backend --port 8765
 
 Then open <http://localhost:8765>.
 
+## Profile selection from the CLI
+
+Named profiles use the `EPP-Profile` request header by default. To match a
+different EPP header, use `--profile NAME --profile-header x-llm-d-epp-profile`.
+This also applies to suites. Omit `--profile` or use `--profile default` to
+let EPP choose the cluster default without a selection header. JSON results
+record the header used by named runs.
+
 ## Scorer caveats
 
 Known scorer limitations per endpoint (e.g. the router token-estimator gap for TTS requests, and the latency predictor sidecar requirement) are recorded in [`scripts/profile_caveats.json`](scripts/profile_caveats.json). The dashboard checks this file — plus the live EPP deployment state — when you select profiles, view results, and compare runs, so relevant scorer warnings remain visible when interpreting results. Scorer warnings do not block comparisons. The file is hand-maintained; re-verify it after router upgrades.

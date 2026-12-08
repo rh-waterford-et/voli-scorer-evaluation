@@ -19,7 +19,6 @@ import ipaddress
 import json
 import math
 from pathlib import Path
-import re
 import shlex
 import subprocess
 import sys
@@ -31,6 +30,7 @@ import wave
 import zlib
 
 from epp_scores import EppScoreCollector, print_request_scores, print_score_summary
+from request_headers import DEFAULT_PROFILE_HEADER, validate_headers
 
 
 # The profile -> scorer map lives in JSON files next to this script:
@@ -804,7 +804,7 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
     if args.api_key:
         headers["Authorization"] = f"Bearer {args.api_key}"
     if args.profile:
-        headers["EPP-Profile"] = args.profile
+        headers[getattr(args, "profile_header", DEFAULT_PROFILE_HEADER)] = args.profile
     if args.session_length:
         result["session_token_sent"] = session_token
         result["session_token_received"] = None
@@ -2114,7 +2114,9 @@ def main():
     parser.add_argument("--list-profiles", action="store_true", help="Show built-in profile/scorer map and exit.")
     parser.add_argument("--timeout", type=float, default=600, help="Socket timeout in seconds.")
     parser.add_argument("--api-key")
-    parser.add_argument("--profile", help="EPP scheduling profile for a single-profile run.")
+    parser.add_argument("--profile", help="EPP scheduling profile for a single-profile run; 'default' sends no selection header.")
+    parser.add_argument("--profile-header", default=DEFAULT_PROFILE_HEADER,
+                        help="Request header used to select named EPP profiles (default: %(default)s).")
     parser.add_argument("--tokenizer", help="Tokenizer name or local model directory.")
     parser.add_argument("--namespace", default="vllm-omni-validation")
     parser.add_argument("--gateway-name", default="inference-gateway")
@@ -2144,12 +2146,10 @@ def main():
         parser.error("--epp-wait must be finite and nonnegative")
     if args.session_length < 0 or args.session_length == 1:
         parser.error("--session-length must be 0 (disabled) or at least 2")
-    if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", args.session_header):
-        parser.error("--session-header must be a valid HTTP header name")
-    if args.session_header.lower() in {
-        "authorization", "content-type", "accept", "user-agent", "x-request-id", "epp-profile", "host",
-    }:
-        parser.error("--session-header cannot replace a header already used by the benchmark")
+    try:
+        validate_headers(args.profile_header, args.session_header, bool(args.session_length))
+    except ValueError as error:
+        parser.error(str(error))
     if args.profile is not None and (not args.profile.strip() or "\r" in args.profile or "\n" in args.profile):
         parser.error("--profile must be a nonempty profile name without line breaks")
     plan, suite_mode = suite_plan(args, parser)
@@ -2304,6 +2304,7 @@ def main():
             "endpoint": endpoint_url(args.url, args.endpoint),
             "modalities": modalities,
             "prompts": effective_prompts,
+            "profile_header": args.profile_header if any(r["profile"] != "default" for r in runs) else None,
         })
         if args.endpoint in IMAGE_ENDPOINTS:
             payload.update({

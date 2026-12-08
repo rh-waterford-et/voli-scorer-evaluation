@@ -70,6 +70,7 @@ def normalize_output(document) -> Optional[dict]:
             "prompts": document.get("prompts"),
             "max_tokens": document.get("max_tokens"),
             "rerank_documents": document.get("rerank_documents"),
+            "profile_header": document.get("profile_header"),
             "voice": document.get("voice"),
             "response_format": document.get("response_format"),
             "runs": document["runs"],
@@ -89,6 +90,7 @@ def normalize_output(document) -> Optional[dict]:
             "prompts": document.get("prompts"),
             "max_tokens": document.get("max_tokens"),
             "rerank_documents": document.get("rerank_documents"),
+            "profile_header": document.get("profile_header"),
             "voice": document.get("voice"),
             "response_format": document.get("response_format"),
             "runs": [document],
@@ -286,6 +288,7 @@ class RunStore:
         prompts = None
         max_tokens = None
         rerank_documents = None
+        profile_header = None
         voice = None
         response_format = None
         modalities: list = []
@@ -324,6 +327,7 @@ class RunStore:
                 max_tokens = normalized.get("max_tokens")
             if rerank_documents is None:
                 rerank_documents = normalized.get("rerank_documents")
+            profile_header = profile_header or normalized.get("profile_header")
             voice = voice or normalized.get("voice")
             response_format = response_format or normalized.get("response_format")
             modalities = modalities or normalized["modalities"] or []
@@ -368,6 +372,7 @@ class RunStore:
                 "workload": workload, "ocr_image": ocr_image,
                 "prompts": prompts, "max_tokens": max_tokens,
                 "rerank_documents": rerank_documents,
+                "profile_header": profile_header,
                 "voice": voice, "response_format": response_format, "runs": runs}
 
     def ensure_summary(self, meta: dict) -> Optional[dict]:

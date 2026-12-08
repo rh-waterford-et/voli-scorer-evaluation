@@ -40,7 +40,7 @@ def builtin_profiles() -> list[dict]:
         if name != "default"
     ]
     # "default" is special in the benchmark script's single-profile mode: it
-    # sends no EPP-Profile header, so EPP applies its own configured default
+    # sends no selection header, so EPP applies its own configured default
     # profile. Offer it as an explicit opt-in; the UI lists it last with a
     # label that makes the no-header behavior clear.
     profiles.append(
@@ -204,10 +204,17 @@ def profiles_from_fetched(fetched: dict, namespace: str, epp_deployment: str) ->
             }
         )
 
+    profile_header, default_profile, named_profiles_supported = epp_scores.profile_selection(
+        config, [profile["name"] for profile in profiles]
+    )
+
     return {
         "namespace": namespace,
         "epp_deployment": epp_deployment,
         "configmap": name,
+        "profile_header": profile_header,
+        "default_profile": default_profile,
+        "named_profiles_supported": named_profiles_supported,
         "config_key": key,
         "resource_version": (configmap_json.get("metadata") or {}).get("resourceVersion"),
         "api_version": config.get("apiVersion"),

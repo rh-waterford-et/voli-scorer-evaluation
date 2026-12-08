@@ -741,6 +741,11 @@ def _header_panel(detail: dict, params: dict, results: dict, route: Optional[str
             lines.append(f'voice <code>{esc(str(results["voice"]))}</code>')
         if results.get("response_format") is not None:
             lines.append(f'format <code>{esc(str(results["response_format"]))}</code>')
+    profiles = {run.get("profile") for run in results.get("runs", [])}
+    if results.get("profile_header"):
+        lines.append(f'profile selection header <code>{esc(results["profile_header"])}</code> (named profiles)')
+    if "default" in profiles:
+        lines.append("cluster default (no selection header sent)")
     if params.get("url"):
         lines.append(f'gateway <code>{esc(params["url"])}</code>')
     if params.get("namespace"):

@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import HelpHint from '../components/HelpHint'
 import { loadDraft, saveDraft } from '../persist'
+import { clusterProfileOptions, profileHeaderFor } from '../profileSelection'
 import type {
   ClusterProfiles,
   ProfileCheck,
@@ -38,12 +39,12 @@ const PLACEHOLDERS = {
   eppContainer: 'e.g. epp',
 }
 
-function profileSubText(profile: ProfileInfo): string {
+function profileSubText(profile: ProfileInfo, defaultProfile?: string | null): string {
   const scorerText = profile.scorers
     .map((s) => `${s.type}${s.weight != null ? ` (${s.weight})` : ''}`)
     .join(' + ')
   if (profile.name === 'default') {
-    return `sends no EPP-Profile header — cluster's default profile${
+    return `No selection header · cluster default${defaultProfile ? ` (${defaultProfile})` : ''}${
       scorerText ? ` (${scorerText})` : ''
     }`
   }
@@ -83,8 +84,9 @@ export default function NewRun() {
   const [eppDeployment, setEppDeployment] = useState(draft.eppDeployment ?? '')
   const [eppContainer, setEppContainer] = useState(draft.eppContainer ?? '')
 
-  const [profileInfos, setProfileInfos] = useState<ProfileInfo[]>([])
-  const hasClusterProfiles = useRef(false)
+  const [profileHeaderOverride, setProfileHeaderOverride] = useState(draft.profileHeaderOverride ?? '')
+  const [localProfileInfos, setLocalProfileInfos] = useState<ProfileInfo[]>([])
+  const profileLoadRevision = useRef(0)
   const [mapInfo, setMapInfo] = useState<{
     map_source: 'local' | 'default'
     map_synced_at: string | null
@@ -98,6 +100,11 @@ export default function NewRun() {
   const [profileError, setProfileError] = useState<string | null>(null)
   const [clusterInfo, setClusterInfo] = useState<ClusterProfiles | null>(null)
   const [loadingProfiles, setLoadingProfiles] = useState(false)
+  const profileInfos = useMemo(
+    () => clusterInfo ? clusterProfileOptions(clusterInfo) : localProfileInfos,
+    [clusterInfo, localProfileInfos],
+  )
+  const effectiveProfileHeader = profileHeaderFor(profileHeaderOverride, clusterInfo?.profile_header)
   const [profileSearch, setProfileSearch] = useState('')
   const [selectedProfiles, setSelectedProfiles] = useState<Set<string>>(
     new Set(Array.isArray(draft.selectedProfiles) ? (draft.selectedProfiles as string[]) : []),
@@ -185,11 +192,10 @@ export default function NewRun() {
     api
       .builtinProfiles()
       .then((result) => {
-        if (hasClusterProfiles.current) return
-        setProfileInfos(result.profiles)
-        setMapInfo(result)
+        setLocalProfileInfos(result.profiles)
+        if (profileLoadRevision.current === 0) setMapInfo(result)
       })
-      .catch((cause) => { if (!hasClusterProfiles.current) setProfileError(String(cause)) })
+      .catch((cause) => { if (profileLoadRevision.current === 0) setProfileError(String(cause)) })
   }, [])
 
   // Existing series names for the Series field's autocomplete.
@@ -295,6 +301,7 @@ export default function NewRun() {
       namespace,
       eppDeployment,
       eppContainer,
+      profileHeaderOverride,
       series,
       selectedProfiles: Array.from(selectedProfiles),
       loads,
@@ -322,18 +329,30 @@ export default function NewRun() {
       timeoutSeconds,
     })
   }, [
-    endpoint, model, url, namespace, eppDeployment, eppContainer, series,
+    endpoint, model, url, namespace, eppDeployment, eppContainer, profileHeaderOverride, series,
     selectedProfiles, loads, promptMode, prompts, promptsMulti, modalities,
     tokenizer, maxTokens, ocrMaxTokens, chatWorkload, documentsText, voice, audioFormat, imageSize, language, transcriptionStream, speechStream,
     sessionLength, sessionHeader, eppScores, noBackendLookup, gatewayWait,
     eppWait, timeoutSeconds,
   ])
 
+  const changeProfileTarget = (setValue: (value: string) => void, value: string) => {
+    // A response for the old target may still arrive after an edit.
+    profileLoadRevision.current += 1
+    if (clusterInfo || loadingProfiles) setSelectedProfiles(new Set())
+    setClusterInfo(null)
+    setProfileError(null)
+    setPreview(null)
+    setValue(value)
+  }
+
   const loadFromCluster = async () => {
+    if (loadingProfiles) return
     if (!namespace.trim() || !eppDeployment.trim() || !eppContainer.trim()) {
       setProfileError('Fill in the namespace and EPP deployment/container before loading cluster profiles.')
       return
     }
+    const revision = ++profileLoadRevision.current
     setLoadingProfiles(true)
     setProfileError(null)
     try {
@@ -342,9 +361,11 @@ export default function NewRun() {
         epp_deployment: eppDeployment,
         epp_container: eppContainer,
       })
-      hasClusterProfiles.current = true
+      if (revision !== profileLoadRevision.current) return
+      const names = new Set(clusterProfileOptions(result.profiles).map((profile) => profile.name))
       setClusterInfo(result.profiles)
-      setProfileInfos(result.profiles.profiles)
+      setSelectedProfiles((selected) => new Set([...selected].filter((name) => names.has(name))))
+      setPreview(null)
       if (result.sync.ok) {
         setMapInfo({ map_source: 'local', map_synced_at: result.sync.synced_at,
           map_sync_source: result.sync.source, map_profiles: result.sync.count })
@@ -352,7 +373,7 @@ export default function NewRun() {
         setProfileError(`Profiles loaded, but the script map could not be saved: ${result.sync.error}. Result labels may be stale.`)
       }
     } catch (cause) {
-      setProfileError(String(cause))
+      if (revision === profileLoadRevision.current) setProfileError(String(cause))
     } finally {
       setLoadingProfiles(false)
     }
@@ -397,6 +418,7 @@ export default function NewRun() {
       epp_deployment: eppDeployment,
       epp_container: eppContainer,
       profiles: Array.from(selectedProfiles),
+      profile_header: effectiveProfileHeader,
       runs: loads.filter((load) => load.iterations >= 1 && load.concurrency >= 1),
       epp_scores: eppScores,
       no_backend_lookup: noBackendLookup,
@@ -452,7 +474,11 @@ export default function NewRun() {
     if (!eppDeployment.trim() || !eppContainer.trim()) {
       return 'Enter the EPP deployment and container for cluster lookups.'
     }
+    if (loadingProfiles) return 'Wait for cluster profiles to load.'
     if (!selectedProfiles.size) return 'Select at least one profile.'
+    if (clusterInfo && [...selectedProfiles].some((name) => !profileInfos.some((profile) => profile.name === name))) {
+      return 'Select profiles from the current cluster profile list.'
+    }
     if (!loads.length || loads.some((load) => load.iterations < 1 || load.concurrency < 1)) {
       return 'Every load setting needs iterations and concurrency of at least 1.'
     }
@@ -605,7 +631,7 @@ export default function NewRun() {
               Namespace
               <HelpHint text="Cluster namespace for the read-only oc lookups: pod names, Gateway logs, EPP config. Needs a valid oc login; without it, latency still works but routing shows 'unknown'. The placeholder is an example." />
             </label>
-            <input type="text" value={namespace} onChange={(e) => setNamespace(e.target.value)} placeholder={PLACEHOLDERS.namespace} />
+            <input type="text" value={namespace} onChange={(e) => changeProfileTarget(setNamespace, e.target.value)} placeholder={PLACEHOLDERS.namespace} />
           </div>
         </div>
       </div>
@@ -645,8 +671,8 @@ export default function NewRun() {
               <HelpHint text="Where to read the live EPP plugin ConfigMap from when using 'Load from cluster'. The placeholders are examples." />
             </label>
             <div style={{ display: 'flex', gap: 8 }}>
-              <input type="text" value={eppDeployment} onChange={(e) => setEppDeployment(e.target.value)} placeholder={PLACEHOLDERS.eppDeployment} />
-              <input type="text" value={eppContainer} onChange={(e) => setEppContainer(e.target.value)} placeholder={PLACEHOLDERS.eppContainer} />
+              <input type="text" value={eppDeployment} onChange={(e) => changeProfileTarget(setEppDeployment, e.target.value)} placeholder={PLACEHOLDERS.eppDeployment} />
+              <input type="text" value={eppContainer} onChange={(e) => changeProfileTarget(setEppContainer, e.target.value)} placeholder={PLACEHOLDERS.eppContainer} />
             </div>
           </div>
           <div style={{ alignSelf: 'end' }}>
@@ -656,6 +682,29 @@ export default function NewRun() {
             </button>
           </div>
         </div>
+        <label>
+          Profile selection header override
+          <HelpHint text="Named profiles use this request header. Leave it blank to use the header from Load from cluster or the tool's EPP-Profile default." />
+          <input type="text" value={profileHeaderOverride}
+            onChange={(e) => { setProfileHeaderOverride(e.target.value); setPreview(null) }}
+            placeholder={clusterInfo?.profile_header ?? 'EPP-Profile'} />
+        </label>
+        {clusterInfo?.named_profiles_supported !== false && (
+          <p className="muted">
+            Named profiles use <code>{effectiveProfileHeader}</code>{' '}
+            ({profileHeaderOverride.trim() ? 'manual override' : clusterInfo?.profile_header ? 'from cluster' : 'tool default'}).
+          </p>
+        )}
+        {clusterInfo?.named_profiles_supported === false && (
+          <p className="muted">This scheduler has one effective profile. Use the cluster default.</p>
+        )}
+        {clusterInfo?.named_profiles_supported === true && clusterInfo.default_profile !== 'default' &&
+          clusterInfo.profiles.some((profile) => profile.name === 'default') && (
+            <p className="warn-text">
+              The tool reserves <code>default</code> for a request without a selection header.
+              This cluster uses <code>{clusterInfo.default_profile}</code> for that request.
+            </p>
+          )}
         {clusterInfo && (
           <p className="muted">
             Cluster source: ConfigMap <code>{clusterInfo.configmap}</code> key{' '}
@@ -702,8 +751,8 @@ export default function NewRun() {
               <span className={`mono${profile.name === 'default' ? ' muted' : ''}`}>
                 {profile.name}
               </span>
-              {caveatBadge(checks?.profiles[profile.name])}
-              <span className="muted profile-scorers">{profileSubText(profile)}</span>
+              {caveatBadge(checks?.profiles[profile.name === 'default' ? clusterInfo?.default_profile ?? 'default' : profile.name])}
+              <span className="muted profile-scorers">{profileSubText(profile, clusterInfo?.default_profile)}</span>
             </label>
           ))}
           {!visibleProfiles.length && <div className="muted">No profiles match.</div>}

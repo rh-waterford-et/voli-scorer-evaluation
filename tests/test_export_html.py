@@ -73,6 +73,21 @@ def make_detail(run=None, status="completed", source="dashboard", params=None, r
 
 
 class RenderTests(unittest.TestCase):
+    def test_profile_selection_header_and_cluster_default_in_export(self):
+        detail = make_detail()
+        named = make_run()
+        named["profile"] = "named"
+        fallback = make_run()
+        fallback["profile"] = "default"
+        detail["results"].update(profile_header="X-Custom-Profile", runs=[named, fallback])
+        document = report_html.render_run_html(detail)
+        self.assertIn("profile selection header <code>X-Custom-Profile</code>", document)
+        self.assertIn("cluster default (no selection header sent)", document)
+        detail["results"].update(profile_header=None, runs=[fallback])
+        document = report_html.render_run_html(detail)
+        self.assertNotIn("profile selection header", document)
+        self.assertIn("cluster default (no selection header sent)", document)
+
     def test_export_contains_the_run_story(self):
         document = report_html.render_run_html(make_detail())
         for needle in (

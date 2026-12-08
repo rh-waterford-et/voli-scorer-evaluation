@@ -142,6 +142,7 @@ export interface InputFileInfo {
 }
 
 export interface RunParams {
+  profile_header?: string
   endpoint: string
   model: string
   url: string
@@ -187,6 +188,7 @@ export interface RunParams {
 }
 
 export interface ResultsDoc {
+  profile_header?: string | null
   model: string | null
   endpoint: string | null
   modalities: string[]
@@ -249,6 +251,9 @@ export interface ProfileInfo {
 }
 
 export interface ClusterProfiles {
+  profile_header?: string | null
+  default_profile?: string | null
+  named_profiles_supported?: boolean | null
   namespace: string
   epp_deployment: string
   configmap: string

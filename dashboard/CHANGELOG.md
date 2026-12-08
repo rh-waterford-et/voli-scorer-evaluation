@@ -10,6 +10,8 @@ when reporting issues, include it.
 
 ## Unreleased
 
+- Detect the EPP profile selection header when loading profiles from a cluster. Named runs can also use a manual override or `--profile-header`; the cluster-default run stays header-free. Record the header used by named profiles in JSON and HTML exports.
+
 
 ## 0.1.17 — 2026-12-03
 

@@ -49,6 +49,28 @@ def plugin_identity(value):
     return None, None
 
 
+def profile_selection(config, profile_names):
+    """Read the supported handlers' selection settings from a ConfigMap."""
+    handler = next((plugin for plugin in config.get("plugins") or []
+                    if isinstance(plugin, dict) and plugin.get("type") in
+                    ("header-profile-handler", "single-profile-handler")), {})
+    profile_header = default_profile = named_profiles_supported = None
+    if handler.get("type") == "header-profile-handler":
+        parameters = handler.get("parameters") or {}
+        # Defaults in llm-d-router v1.0 and v1.1. Older deployments can
+        # set headerName explicitly or use the form's manual override.
+        profile_header = (parameters.get("headerName") or "").strip() or "x-llm-d-epp-profile"
+        named_profiles_supported = len(profile_names) > 1
+        default_profile = (parameters.get("defaultProfile") or "").strip() or "decode"
+        if len(profile_names) == 1:
+            default_profile = profile_names[0]
+    elif handler.get("type") == "single-profile-handler" or not config.get("schedulingProfiles"):
+        named_profiles_supported = False
+        if len(profile_names) == 1:
+            default_profile = profile_names[0]
+    return profile_header, default_profile, named_profiles_supported
+
+
 def profile_scorers(config_text, profile):
     # This dependency is only needed when the optional collector is enabled.
     import yaml
@@ -64,6 +86,11 @@ def profile_scorers(config_text, profile):
         profiles = [{"name": "default", "plugins": [
             {"pluginRef": name} for name in instances
         ]}]
+    if profile == "default":
+        # The tool's default run sends no header, so load the weights from
+        # the profile EPP uses as its fallback when discovery can identify it.
+        _, fallback, _ = profile_selection(config, [p.get("name") for p in profiles])
+        profile = fallback or profile
     selected = next((p for p in profiles if p.get("name") == profile), None)
     if selected is None:
         raise ValueError(f"profile {profile!r} is absent from the EPP ConfigMap")
@@ -77,7 +104,7 @@ def profile_scorers(config_text, profile):
         if weight is None:
             raise ValueError(f"invalid scorer weight for {name!r}")
         scorers[name] = {"type": kind, "weight": weight}
-    return scorers
+    return profile, scorers
 
 
 def config_location(deployment, container, override_name=None, override_key=None):
@@ -228,9 +255,9 @@ class EppScoreCollector:
             try:
                 name, key = config_location(deployment, container, self.args.epp_configmap, self.args.epp_config_key)
                 cm = json.loads(self.oc_output(["oc", "get", "configmap", name, "-n", self.args.namespace, "-o", "json"]))
-                self.scorers = profile_scorers(cm["data"][key], self.profile)
+                config_profile, self.scorers = profile_scorers(cm["data"][key], self.profile)
                 self.config = {"configmap": name, "key": key, "resource_version": cm["metadata"].get("resourceVersion"),
-                               "profile": self.profile, "scorers": self.scorers}
+                               "profile": config_profile, "scorers": self.scorers}
             except ImportError:
                 self.warnings.append("Install PyYAML to read scorer weights: python -m pip install PyYAML")
             except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:

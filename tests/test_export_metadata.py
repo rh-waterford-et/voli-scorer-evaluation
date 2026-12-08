@@ -32,7 +32,7 @@ class EmbeddingsHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        EmbeddingsHandler.requests.append((self.path, body))
+        EmbeddingsHandler.requests.append((self.path, body, self.headers))
         payload = json.dumps({
             "data": [{"object": "embedding", "index": 0, "embedding": [0.5, -0.25]}],
             "usage": {"prompt_tokens": 1, "total_tokens": 1},
@@ -97,12 +97,12 @@ def start_server(handler):
 
 
 class ExportMetadataTests(unittest.TestCase):
-    def run_embeddings_cli(self, output, extra=()):
+    def run_embeddings_cli(self, output, extra=(), *, profile="default"):
         completed = subprocess.run([
             sys.executable, str(ROOT / "scripts" / "stream_metrics.py"),
             "--url", f"http://127.0.0.1:{self.server.server_address[1]}",
             "--model", "embed", "--endpoint", "/v1/embeddings",
-            "--profile", "default", "--no-backend-lookup",
+            "--profile", profile, "--no-backend-lookup",
             "--output-json", str(output), *extra,
         ], capture_output=True, text=True, timeout=60, check=True)
         return completed
@@ -112,6 +112,27 @@ class ExportMetadataTests(unittest.TestCase):
         self.server = start_server(EmbeddingsHandler)
         self.addCleanup(self.server.shutdown)
         self.addCleanup(self.server.server_close)
+
+    def test_sends_selected_header_and_keeps_the_cluster_default_header_free(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "result.json"
+            cases = (
+                ("queue", (), "EPP-Profile"),
+                ("queue", ("--profile-header", "x-llm-d-epp-profile"), "x-llm-d-epp-profile"),
+                ("default", ("--profile-header", "x-llm-d-epp-profile"), None),
+            )
+            for profile, extra, expected in cases:
+                with self.subTest(profile=profile, header=expected):
+                    EmbeddingsHandler.requests.clear()
+                    loads = ("--run", "1x1", "--run", "1x1") if extra else ("--run", "1x1")
+                    self.run_embeddings_cli(output, (*loads, *extra), profile=profile)
+                    result = json.loads(output.read_text())
+                    self.assertEqual(result["profile_header"], expected)
+                    self.assertEqual(len(EmbeddingsHandler.requests), len(loads) // 2)
+                    for _, _, headers in EmbeddingsHandler.requests:
+                        for header in ("EPP-Profile", "x-llm-d-epp-profile"):
+                            values = headers.get_all(header)
+                            self.assertEqual(values, [profile] if header == expected else None)
 
     def test_single_run_embeddings_export_carries_workload_metadata(self):
         # The original gap: a single-run embeddings export carried no

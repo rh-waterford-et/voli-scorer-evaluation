@@ -57,6 +57,56 @@ class ProfileRefreshTests(unittest.TestCase):
         self.assertIn('resourceVersion 42', saved['source'])
         self.assertTrue(result['sync']['ok'])
 
+    def test_detects_profile_header_and_uses_the_same_snapshot_as_profiles(self):
+        configured = CONFIG.replace("plugins:\n", """plugins:
+  - type: header-profile-handler
+    parameters:
+      headerName: X-Cluster-Profile
+      defaultProfile: mixed
+""", 1) + "  - name: alternate\n    plugins: []\n"
+        with patch.object(app.cluster, 'fetch_config', return_value=snapshot(configured)) as fetch, \
+             patch.object(builder, 'sync_profile_map', side_effect=OSError('read only')):
+            result = app.refresh_profiles(self.request)["profiles"]
+        fetch.assert_called_once()
+        self.assertEqual(result["profile_header"], "X-Cluster-Profile")
+        self.assertEqual(result["default_profile"], "mixed")
+        self.assertTrue(result["named_profiles_supported"])
+
+    def test_detects_router_defaults_and_single_profile(self):
+        from epp_scores import profile_scorers
+
+        configured = CONFIG.replace("plugins:\n", "plugins:\n  - type: header-profile-handler\n", 1)
+        one = app.cluster.profiles_from_fetched(snapshot(configured), "test", "epp")
+        self.assertEqual(one["profile_header"], "x-llm-d-epp-profile")
+        self.assertEqual(one["default_profile"], "mixed")
+        self.assertFalse(one["named_profiles_supported"])
+        multiple = configured + "  - name: decode\n    plugins: []\n"
+        result = app.cluster.profiles_from_fetched(snapshot(multiple), "test", "epp")
+        self.assertEqual(result["default_profile"], "decode")
+        self.assertTrue(result["named_profiles_supported"])
+        self.assertEqual(profile_scorers(multiple, "default"), ("decode", {}))
+
+        explicit_single = CONFIG.replace("plugins:\n", "plugins:\n  - type: single-profile-handler\n", 1)
+        result = app.cluster.profiles_from_fetched(snapshot(explicit_single), "test", "epp")
+        self.assertIsNone(result["profile_header"])
+        self.assertEqual(result["default_profile"], "mixed")
+        self.assertFalse(result["named_profiles_supported"])
+
+    def test_preview_uses_the_resolved_header_and_rejects_collisions(self):
+        from bench import RunParams
+        from pydantic import ValidationError
+        from request_headers import validate_headers
+
+        params = RunParams(profiles=["mixed"], profile_header="x-llm-d-epp-profile")
+        argv = app.manager.preview(params)["profiles"][0]["argv"]
+        self.assertEqual(argv[argv.index("--profile-header") + 1], "x-llm-d-epp-profile")
+        for invalid in ("invalid header", "CONTENT-TYPE", "Content-Length"):
+            with self.subTest(header=invalid), self.assertRaises(ValidationError):
+                RunParams(profiles=["mixed"], profile_header=invalid)
+        with self.assertRaisesRegex(ValidationError, "session header conflicts"):
+            RunParams(profiles=["mixed"], profile_header="x-affinity", session_header="X-Affinity", session_length=2)
+        validate_headers("x-affinity", "X-Affinity", False)
+
     def test_save_failure_keeps_loaded_profiles_and_reports_warning(self):
         with patch.object(app.cluster, 'fetch_config', return_value=snapshot()), \
              patch.object(builder, 'sync_profile_map', side_effect=OSError('disk full')):
