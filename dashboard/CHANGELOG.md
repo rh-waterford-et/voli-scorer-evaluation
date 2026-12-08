@@ -10,6 +10,8 @@ when reporting issues, include it.
 
 ## Unreleased
 
+- Read weighted EPP candidate totals from llm-d-router v1.1’s endpoint-ID map as well as the older list format. Missing or malformed totals still produce partial score records.
+
 - Detect the EPP profile selection header when loading profiles from a cluster. Named runs can also use a manual override or `--profile-header`; the cluster-default run stays header-free. Record the header used by named profiles in JSON and HTML exports.
 
 

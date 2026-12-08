@@ -17,7 +17,10 @@ MESSAGES = {
 
 
 def number(value):
-    return value if type(value) in (int, float) and math.isfinite(value) else None
+    try:
+        return value if type(value) in (int, float) and math.isfinite(value) else None
+    except OverflowError:
+        return None
 
 
 def endpoint(value, namespace):
@@ -25,6 +28,8 @@ def endpoint(value, namespace):
     while isinstance(value, dict) and isinstance(value.get("Endpoint"), dict):
         value = value["Endpoint"]
     if isinstance(value, str):
+        if not all(part.strip() for part in value.split("/")):
+            return None, None, {}
         return value if "/" in value else f"{namespace}/{value}", None, {}
     if not isinstance(value, dict):
         return None, None, {}
@@ -158,7 +163,8 @@ class ScoreRecords:
                     (message == "Before running scorer plugins" and decisions[-1]["endpoints"])):
                 decisions.append({"epp_pod": pod, "request_id": request_id,
                                   "timestamp": row.get("timestamp", row.get("ts")),
-                                  "endpoints": {}, "totals_seen": False, "picker_seen": False})
+                                  "endpoints": {}, "totals_seen": False, "malformed_totals": False,
+                                  "picker_seen": False})
             decision = decisions[-1]
             if message == "Calculated score":
                 identity, _, _ = endpoint(row.get("endpoint"), self.namespace)
@@ -168,15 +174,29 @@ class ScoreRecords:
                     candidate["scores"][name] = {"type": kind, "raw": number(row.get("score"))}
             elif message == "Candidate pods for picking":
                 candidates = row.get("endpoints-weighted-score")
+                if isinstance(candidates, dict):
+                    # v1.1 logs weighted totals by endpoint ID. Unlike
+                    # list entries, these carry no pod name or metrics.
+                    candidates = [{"ID": identity, "Score": score} for identity, score in candidates.items()]
                 if isinstance(candidates, list):
-                    decision["totals_seen"] = True
+                    decision["totals_seen"] |= bool(candidates)
                     for item in candidates:
                         if not isinstance(item, dict):
+                            decision["malformed_totals"] = True
                             continue
                         identity, name, metrics = endpoint(item, self.namespace)
+                        total = number(item.get("Score"))
+                        if not identity or total is None:
+                            decision["malformed_totals"] = True
                         if identity:
                             candidate = decision["endpoints"].setdefault(identity, {"scores": {}})
-                            candidate.update(pod=name, metrics=metrics, weighted_total=number(item.get("Score")))
+                            candidate["weighted_total"] = total
+                            if name:
+                                candidate["pod"] = name
+                            if metrics:
+                                candidate["metrics"] = metrics
+                elif candidates is not None:
+                    decision["malformed_totals"] = True
             elif message == "Completed running picker plugin successfully":
                 result = row.get("result")
                 targets = result.get("TargetEndpoints") if isinstance(result, dict) else None
@@ -200,7 +220,10 @@ class ScoreRecords:
                          if rid in ids for d in values]
         for decision in decisions:
             issues = []
-            if not decision.pop("totals_seen"):
+            totals_seen = decision.pop("totals_seen")
+            if decision.pop("malformed_totals"):
+                issues.append("malformed candidate totals")
+            elif not totals_seen:
                 issues.append("missing candidate totals")
             if not decision.pop("picker_seen"):
                 issues.append("missing picker result")
