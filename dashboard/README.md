@@ -66,6 +66,10 @@ A picker-only profile can serve as a round-robin baseline. Remove all scorer
 rows and select an existing `max-score-picker` that returns one endpoint.
 With a stable candidate set, the picker rotates among the equal scores.
 
+Builder hides the weight field and omits `weight: 1` from YAML for a lone
+default-weight scorer. A custom weight stays editable and explicit, and
+profiles with multiple scorers show and write each weight.
+
 ## Safety / access model
 
 - The backend binds to localhost and has no authentication — run it on your

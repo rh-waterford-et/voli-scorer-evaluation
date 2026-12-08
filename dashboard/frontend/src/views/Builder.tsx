@@ -208,6 +208,8 @@ export default function Builder() {
     [state],
   )
 
+  const scorerCount = rows.filter((row) => row.name).length
+
   const resetComposer = () => {
     setMode('none')
     setDraftName('')
@@ -519,7 +521,7 @@ export default function Builder() {
           </div>
 
           <h3>Scorers</h3>
-          {!rows.some((row) => row.name) && <p className="muted">No scorers. The picker receives equal scores.</p>}
+          {scorerCount === 0 && <p className="muted">No scorers. The picker receives equal scores.</p>}
           {rows.map((row, index) => (
             <div key={index} className="load-row">
               <select value={row.name} onChange={(e) => updateRow(index, { name: e.target.value })}>
@@ -530,14 +532,18 @@ export default function Builder() {
                   </option>
                 ))}
               </select>
-              <label style={{ marginBottom: 0 }}>weight</label>
-              <input
-                type="number"
-                min={0.1}
-                step={0.5}
-                value={row.weight}
-                onChange={(e) => updateRow(index, { weight: Number(e.target.value) })}
-              />
+              {row.name && (
+                <label className={scorerCount === 1 && row.weight === 1 ? 'scorer-weight default-weight' : 'scorer-weight'}>
+                  weight
+                  <input
+                    type="number"
+                    min={0.1}
+                    step={0.5}
+                    value={row.weight}
+                    onChange={(e) => updateRow(index, { weight: Number(e.target.value) })}
+                  />
+                </label>
+              )}
               <button onClick={() => setRows(rows.filter((_, i) => i !== index))}>
                 remove
               </button>

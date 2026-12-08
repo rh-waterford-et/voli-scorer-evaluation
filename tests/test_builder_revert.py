@@ -73,6 +73,25 @@ def make_configmap(name, key, text):
     }
 
 
+class BuilderWeightTests(unittest.TestCase):
+    def test_yaml_omits_only_a_lone_default_weight(self):
+        cases = (
+            ([{"name": "queue"}], [{"pluginRef": "queue"}]),
+            ([{"name": "queue", "weight": 1}], [{"pluginRef": "queue"}]),
+            ([{"name": "queue", "weight": 1.5}], [{"pluginRef": "queue", "weight": 1.5}]),
+            (
+                [{"name": "queue"}, {"name": "latency", "weight": 2}],
+                [{"pluginRef": "queue", "weight": 1}, {"pluginRef": "latency", "weight": 2}],
+            ),
+        )
+        for scorers, expected in cases:
+            with self.subTest(scorers=scorers):
+                operation = builder.BuilderOperation(action="create", profile="test", scorers=scorers)
+                text = builder.compose_text(ORIGINAL_TEXT, operation, "picker", [])
+                [profile] = builder.load_config(text)["schedulingProfiles"]
+                self.assertEqual(profile["plugins"], [*expected, {"pluginRef": "picker"}])
+
+
 class BuilderJobTests(unittest.TestCase):
     def setUp(self):
         self._cleanup = tempfile.TemporaryDirectory()

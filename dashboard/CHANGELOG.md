@@ -10,6 +10,8 @@ when reporting issues, include it.
 
 ## Unreleased
 
+- Hide and omit the default weight for a lone scorer in Builder. Preserve custom weights and keep weights explicit for profiles with multiple scorers.
+
 - Let Builder create and edit picker-only profiles for baselines. EPP score collection treats zero totals as complete when the profile has no scorers.
 
 - Show serving-pod attribution and EPP picker selections separately in RunView and HTML exports, with coverage from saved results.

@@ -462,6 +462,16 @@ button.link {
   width: 110px;
 }
 
+.scorer-weight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scorer-weight.default-weight:not(:focus-within) {
+  display: none;
+}
+
 .bar-track {
   background: var(--surface-4);
   border-radius: 2px;

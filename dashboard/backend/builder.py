@@ -334,8 +334,10 @@ def compose_text(text: str, operation: BuilderOperation, picker: Optional[str], 
 
     refs = []
     for ref in operation.scorers:
-        weight = int(ref.weight) if float(ref.weight).is_integer() else ref.weight
-        refs.append({"pluginRef": ref.name, "weight": weight})
+        entry = {"pluginRef": ref.name}
+        if len(operation.scorers) > 1 or ref.weight != 1:
+            entry["weight"] = int(ref.weight) if ref.weight.is_integer() else ref.weight
+        refs.append(entry)
     for other in preserved or []:
         entry = {"pluginRef": other["name"]}
         if other.get("weight") is not None:
