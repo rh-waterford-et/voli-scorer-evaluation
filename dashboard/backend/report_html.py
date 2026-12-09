@@ -870,15 +870,17 @@ function toggleAll(button) {
 
 
 def export_filename(detail: dict) -> str:
-    """Attachment filename from the run id or report stem (already safe)."""
+    """Attachment filename from the display name or stored run ID."""
 
     def safe(value: str) -> str:
         cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._-")
-        return cleaned[:80] or "run"
+        return cleaned[:80].lower()
 
-    if str(detail.get("source") or "") == "report":
-        return f"report-{safe(str(detail.get('name') or 'report'))}.html"
-    return f"{safe(str(detail.get('id') or 'run'))}.html"
+    name = safe(str(detail.get("name") or ""))
+    if detail.get("source") == "report":
+        return f"report-{name or 'report'}.html"
+    stem = name or safe(str(detail.get("id") or "")) or "run"
+    return f"{stem}.html"
 
 
 def render_run_html(detail: dict) -> str:

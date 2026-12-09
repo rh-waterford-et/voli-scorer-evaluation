@@ -416,11 +416,17 @@ class ChartTests(unittest.TestCase):
 class FilenameTests(unittest.TestCase):
     def test_dashboard_and_report_filenames(self):
         self.assertEqual(
+            report_html.export_filename({
+                "name": "TTS / Praxis Test", "id": "20261202-100000-unit01", "source": "dashboard",
+            }),
+            "tts_praxis_test.html",
+        )
+        self.assertEqual(
             report_html.export_filename({"id": "20261202-100000-unit01", "source": "dashboard"}),
             "20261202-100000-unit01.html",
         )
         self.assertEqual(
-            report_html.export_filename({"name": "legacy demo", "source": "report"}),
+            report_html.export_filename({"name": "Legacy Demo", "source": "report"}),
             "report-legacy_demo.html",
         )
 
@@ -436,7 +442,7 @@ class ExportEndpointTests(unittest.TestCase):
             "url": "http://gateway:31670", "namespace": "vllm-omni-validation",
             "endpoint": "/v1/chat/completions", "api_key": "SECRET-API-KEY",
         }
-        meta = self.store.create(run_id, "unit run", params)
+        meta = self.store.create(run_id, "Unit Run", params)
         if with_results:
             document = {
                 "model": "test-model",
@@ -492,7 +498,7 @@ class ExportEndpointTests(unittest.TestCase):
         self.assertIn("text/html", response.headers["content-type"])
         self.assertEqual(
             response.headers["content-disposition"],
-            'attachment; filename="20261202-100000-unit01.html"',
+            'attachment; filename="unit_run.html"',
         )
         body = response.body.decode()
         self.assertIn("Results by profile and load", body)

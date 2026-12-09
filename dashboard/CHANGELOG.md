@@ -10,6 +10,8 @@ when reporting issues, include it.
 
 ## Unreleased
 
+- Name HTML exports using the lowercase run name, with the stored run ID as a fallback.
+
 - Hide and omit the default weight for a lone scorer in Builder. Preserve custom weights and keep weights explicit for profiles with multiple scorers.
 
 - Let Builder create and edit picker-only profiles for baselines. EPP score collection treats zero totals as complete when the profile has no scorers.
