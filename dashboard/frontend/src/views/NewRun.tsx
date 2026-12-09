@@ -56,6 +56,9 @@ function caveatBadge(check?: ProfileCheck) {
   return <ScorerWarning reasons={check.reasons} details={check.details} />
 }
 
+// Keep the last discovery across view switches, scoped to this dashboard page load.
+let discoveredProfiles: { target: string; profiles: ClusterProfiles } | null = null
+
 export default function NewRun() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -98,7 +101,10 @@ export default function NewRun() {
   const [warningError, setWarningError] = useState<string | null>(null)
   const [liveCheck, setLiveCheck] = useState<'not_checked' | 'checking' | 'ok' | 'unavailable'>('not_checked')
   const [profileError, setProfileError] = useState<string | null>(null)
-  const [clusterInfo, setClusterInfo] = useState<ClusterProfiles | null>(null)
+  const profileTarget = JSON.stringify([namespace, eppDeployment, eppContainer])
+  const [clusterInfo, setClusterInfo] = useState<ClusterProfiles | null>(() =>
+    discoveredProfiles?.target === profileTarget ? discoveredProfiles.profiles : null,
+  )
   const [loadingProfiles, setLoadingProfiles] = useState(false)
   const profileInfos = useMemo(
     () => clusterInfo ? clusterProfileOptions(clusterInfo) : localProfileInfos,
@@ -291,6 +297,10 @@ export default function NewRun() {
     })
   }, [endpoint, chatWorkload, namespace, eppDeployment, eppContainer, profileInfos])
 
+  useEffect(() => {
+    if (clusterInfo) discoveredProfiles = { target: profileTarget, profiles: clusterInfo }
+  }, [clusterInfo, profileTarget])
+
   // Persist the durable form state so switching views (or reloading) keeps
   // the setup. The run name, uploaded files and API key stay ephemeral.
   useEffect(() => {
@@ -340,6 +350,7 @@ export default function NewRun() {
     // A response for the old target may still arrive after an edit.
     profileLoadRevision.current += 1
     if (clusterInfo || loadingProfiles) setSelectedProfiles(new Set())
+    discoveredProfiles = null
     setClusterInfo(null)
     setProfileError(null)
     setPreview(null)

@@ -10,6 +10,8 @@ when reporting issues, include it.
 
 ## Unreleased
 
+- Keep New Run's detected profiles and selection header when switching views. Changing the EPP target clears discovery.
+
 - Name HTML exports using the lowercase run name, with the stored run ID as a fallback.
 
 - Hide and omit the default weight for a lone scorer in Builder. Preserve custom weights and keep weights explicit for profiles with multiple scorers.

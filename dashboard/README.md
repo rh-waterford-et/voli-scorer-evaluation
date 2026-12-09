@@ -53,8 +53,10 @@ the local warnings. Refreshing profiles rechecks the displayed list. Results
 and Compare also show local warnings while their live check is pending.
 
 **Profile selection header.** In New Run, **Load from cluster** reads the
-header and profiles from the same EPP ConfigMap. The optional override takes
-priority. Offline runs use `EPP-Profile` unless you override it. A discovered
+header and profiles from the same EPP ConfigMap. Discovery survives view
+switches until you change the EPP target or reload the dashboard. Use
+**Load from cluster** to refresh it after a cluster-side change. The optional
+override takes priority. Offline runs use `EPP-Profile` unless you override it. A discovered
 header handler with no name uses `x-llm-d-epp-profile` (llm-d-router v1.0/v1.1).
 The `default` choice sends no selection header and shows the cluster fallback
 when known. The tool reserves that choice even when the cluster has a separate
