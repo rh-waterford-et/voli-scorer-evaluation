@@ -10,6 +10,8 @@ when reporting issues, include it.
 
 ## Unreleased
 
+- Add audio-in chat with streamed tool-call validation and comparisons across matching inputs and tool definitions.
+
 - Store dashboard benchmark paths relative to the repository in run metadata and logs.
 
 - Keep New Run's detected profiles and selection header when switching views. Changing the EPP target clears discovery.

@@ -157,7 +157,7 @@ def resolve_route(params: dict, results: dict) -> Optional[str]:
 
 def resolve_workload(params: dict, results: dict, route: Optional[str]) -> Optional[str]:
     workload = (results or {}).get("workload") or (params or {}).get("workload")
-    return "ocr" if route == "/v1/chat/completions" and workload == "ocr" else None
+    return workload if route == "/v1/chat/completions" and workload in ("ocr", "audio") else None
 
 
 def _endpoint_flags(route: Optional[str]) -> dict:
@@ -374,6 +374,12 @@ def _request_details_cell(request: dict) -> str:
         )
     if request.get("transcript_chars") is not None and not request.get("transcript_empty") and request.get("text"):
         parts.append(f'<div class="muted">Transcript: {esc(request["text"])}</div>')
+    if request.get("tool_call_count") is not None:
+        parts.append(f'<div>Tool calls: {fmt_int(request["tool_call_count"])} · Finish: {esc(request.get("finish_reason") or "—")}</div>')
+        for call in request.get("tool_calls") or []:
+            arguments = "JSON object" if call.get("arguments_valid") else "invalid arguments"
+            known = "" if call.get("known_tool") else " · unknown tool"
+            parts.append(f'<div>{esc(call.get("name") or "Unnamed tool")} · {arguments}{known}</div>')
     if request.get("missing_modalities"):
         parts.append(f'<div class="warn-text">Missing modalities: {esc(", ".join(request["missing_modalities"]))}</div>')
     if request.get("session_id"):
@@ -700,6 +706,7 @@ def _input_info(results: dict) -> str:
     file_note("edit_image", "image")
     file_note("ocr_image", "image")
     file_note("transcribe_audio", "audio")
+    file_note("chat_audio", "audio")
     return (" · " + " · ".join(parts)) if parts else ""
 
 
@@ -722,7 +729,11 @@ def _header_panel(detail: dict, params: dict, results: dict, route: Optional[str
     lines.append(f'modalities <code>{esc(",".join(results.get("modalities") or []) or "—")}</code>')
     if workload == "ocr":
         lines.append("workload <code>OCR</code>")
-    if (flags["completions"] or workload == "ocr") and results.get("max_tokens") is not None:
+    if workload == "audio":
+        lines.append("workload <code>Audio-in chat</code>")
+        names = [tool["function"]["name"] for tool in results.get("chat_tools") or []]
+        lines.append(f'tools <code>{esc(", ".join(names) or "—")}</code>')
+    if (flags["completions"] or workload in ("ocr", "audio")) and results.get("max_tokens") is not None:
         lines.append(f'max tokens <code>{fmt_int(results.get("max_tokens"))}</code>')
     if flags["rerank"] and results.get("rerank_documents") is not None:
         lines.append(f'documents <code>{len(results["rerank_documents"])}</code>')

@@ -58,8 +58,8 @@ def _checked_workload(endpoint: str, workload: Optional[str]) -> Optional[str]:
     """Validate a workload filter; only chat completions has workloads."""
     if workload is None:
         return None
-    if workload not in ("chat", "ocr"):
-        raise HTTPException(status_code=400, detail="workload must be chat or ocr")
+    if workload not in ("chat", "ocr", "audio"):
+        raise HTTPException(status_code=400, detail="workload must be chat, ocr, or audio")
     if endpoint != "/v1/chat/completions":
         raise HTTPException(status_code=400, detail="workload applies only to /v1/chat/completions runs")
     return workload
@@ -382,8 +382,20 @@ async def create_run(request: Request):
         path, info = store.save_run_input(run_id, upload_data, upload_name or "input-image")
         params.input_file = str(path)
         params.input_info = info
+    elif params.endpoint == "/v1/chat/completions" and params.workload == "audio":
+        if upload_data is None:
+            raise HTTPException(status_code=400, detail="audio-in chat requires an uploaded WAV file")
+        from stream_metrics import inspect_chat_audio
+
+        try:
+            info = inspect_chat_audio(upload_data, upload_name or "input.wav")
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        path, stored = store.save_run_input(run_id, upload_data, upload_name or "input.wav")
+        params.input_file = str(path)
+        params.input_info = {**info, **stored}
     elif upload_data is not None:
-        raise HTTPException(status_code=400, detail="file upload is only valid for image-edit, OCR chat, and speech-to-text runs")
+        raise HTTPException(status_code=400, detail="file upload is only valid for image-edit, inline chat, and speech-to-text runs")
     run = manager.create(body.name, params, run_id=run_id, series=body.series)
     return {"id": run.run_id}
 
@@ -396,12 +408,15 @@ def defaults():
     served so the run form can prefill exactly what the CLI would send.
     """
     from stream_metrics import (
+        AUDIO_CHAT_MAX_TOKENS, AUDIO_CHAT_PROMPT_DEFAULT,
         OCR_MAX_TOKENS, OCR_PROMPT_DEFAULT, PROMPT_DEFAULTS, RERANK_DOCUMENTS_DEFAULT,
     )
 
     return {
         "prompt_defaults": PROMPT_DEFAULTS,
         "rerank_documents_default": list(RERANK_DOCUMENTS_DEFAULT),
+        "audio_chat_prompt_default": AUDIO_CHAT_PROMPT_DEFAULT,
+        "audio_chat_max_tokens_default": AUDIO_CHAT_MAX_TOKENS,
         "ocr_prompt_default": OCR_PROMPT_DEFAULT,
         "ocr_max_tokens_default": OCR_MAX_TOKENS,
     }

@@ -244,6 +244,8 @@ class RerankDashboardTests(unittest.TestCase):
         self.assertEqual(dashboard_app.defaults(), {
             "prompt_defaults": metrics.PROMPT_DEFAULTS,
             "rerank_documents_default": list(metrics.RERANK_DOCUMENTS_DEFAULT),
+            "audio_chat_prompt_default": metrics.AUDIO_CHAT_PROMPT_DEFAULT,
+            "audio_chat_max_tokens_default": metrics.AUDIO_CHAT_MAX_TOKENS,
             "ocr_prompt_default": metrics.OCR_PROMPT_DEFAULT,
             "ocr_max_tokens_default": metrics.OCR_MAX_TOKENS,
         })

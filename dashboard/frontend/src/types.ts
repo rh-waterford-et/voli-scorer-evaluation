@@ -81,6 +81,9 @@ export interface RequestResult {
   text_chunks?: number | null
   audio_chunks?: number | null
   missing_modalities?: string[]
+  tool_call_count?: number
+  tool_calls?: { name: string; arguments_valid: boolean; known_tool: boolean }[]
+  finish_reason?: string | null
   profile: string
   scorer: string
   epp_scores?: EppScoreRecord
@@ -163,7 +166,7 @@ export interface RunParams {
   documents_text?: string | null
   // Chat-completions workload: "chat" (default) or "ocr" (one inline image
   // plus an extraction prompt per request)
-  workload?: 'chat' | 'ocr' | null
+  workload?: 'chat' | 'ocr' | 'audio' | null
   modalities?: string
   voice?: string | null
   audio_format?: string | null
@@ -221,6 +224,8 @@ export interface ResultsDoc {
   // on a chat run means the plain chat workload
   workload?: string | null
   ocr_image?: InputFileInfo | null
+  chat_audio?: InputFileInfo | null
+  chat_tools?: { function: { name: string } }[] | null
   runs: ScriptRun[]
 }
 

@@ -131,6 +131,7 @@ export default function NewRun() {
   // extraction prompt never leaks into (or from) the plain chat workload or
   // any other endpoint.
   const OCR_SLOT = '/v1/chat/completions:ocr'
+  const AUDIO_CHAT_SLOT = '/v1/chat/completions:audio'
   const [prompts, setPrompts] = useState<Record<string, string>>(draft.prompts ?? {})
   const [promptsMulti, setPromptsMulti] = useState<Record<string, string>>(draft.promptsMulti ?? {})
   const [promptDefaults, setPromptDefaults] = useState<Record<string, string>>({})
@@ -141,10 +142,15 @@ export default function NewRun() {
   // default set once it loads; empty falls back to that default.
   const [documentsText, setDocumentsText] = useState(draft.documentsText ?? '')
   const [documentsPrefilled, setDocumentsPrefilled] = useState(false)
-  const [chatWorkload, setChatWorkload] = useState<'chat' | 'ocr'>(
-    draft.chatWorkload === 'ocr' ? 'ocr' : 'chat',
+  const [chatWorkload, setChatWorkload] = useState<'chat' | 'ocr' | 'audio'>(
+    draft.chatWorkload === 'ocr' || draft.chatWorkload === 'audio' ? draft.chatWorkload : 'chat',
   )
-  const promptSlot = endpoint === '/v1/chat/completions' && chatWorkload === 'ocr' ? OCR_SLOT : endpoint
+  const isAudioChat = endpoint === '/v1/chat/completions' && chatWorkload === 'audio'
+  const promptSlot = isAudioChat ? AUDIO_CHAT_SLOT
+    : endpoint === '/v1/chat/completions' && chatWorkload === 'ocr' ? OCR_SLOT : endpoint
+  const [audioChatPromptDefault, setAudioChatPromptDefault] = useState<string | null>(null)
+  const [audioChatCapDefault, setAudioChatCapDefault] = useState<number | null>(null)
+  const [audioChatFile, setAudioChatFile] = useState<File | null>(null)
   const prompt = prompts[promptSlot] ?? ''
   const promptsText = promptsMulti[promptSlot] ?? ''
   const setPrompt = (value: string) =>
@@ -223,6 +229,8 @@ export default function NewRun() {
         setPromptDefaults(result.prompt_defaults)
         setDocumentDefaults(result.rerank_documents_default ?? [])
         setOcrPromptDefault(result.ocr_prompt_default ?? null)
+        setAudioChatPromptDefault(result.audio_chat_prompt_default ?? null)
+        setAudioChatCapDefault(result.audio_chat_max_tokens_default ?? null)
         setOcrMaxTokensDefault(
           typeof result.ocr_max_tokens_default === 'number' ? result.ocr_max_tokens_default : null,
         )
@@ -245,14 +253,15 @@ export default function NewRun() {
   // (optional hint, never defaulted). The OCR workload slot prefills from
   // the OCR default instead, and keeps its own value afterwards.
   useEffect(() => {
-    if (promptSlot === OCR_SLOT ? ocrPromptDefault === null : !Object.keys(promptDefaults).length) return
-    const fallback = promptSlot === OCR_SLOT ? ocrPromptDefault! : (promptDefaults[endpoint] ?? '')
+    const fallback = promptSlot === AUDIO_CHAT_SLOT ? audioChatPromptDefault
+      : promptSlot === OCR_SLOT ? ocrPromptDefault : (promptDefaults[endpoint] ?? '')
+    if (fallback === null || (!isAudioChat && promptSlot !== OCR_SLOT && !Object.keys(promptDefaults).length)) return
     setPrompts((previous) =>
       previous[promptSlot] === undefined
         ? { ...previous, [promptSlot]: fallback }
         : previous,
     )
-  }, [promptSlot, endpoint, promptDefaults, ocrPromptDefault])
+  }, [promptSlot, endpoint, promptDefaults, ocrPromptDefault, audioChatPromptDefault, isAudioChat])
 
   // Adopt the script's OCR token cap once it loads, unless a draft already
   // carries a value (single source of truth, like the document prefill).
@@ -439,12 +448,12 @@ export default function NewRun() {
     }
     const isOcr = endpoint === '/v1/chat/completions' && chatWorkload === 'ocr'
     if (endpoint === '/v1/chat/completions') {
-      params.tokenizer = tokenizer
+      if (tokenizer.trim()) params.tokenizer = tokenizer
       params.workload = chatWorkload
       if (isOcr) {
         // Text output only; the cap is always explicit and recorded.
         params.max_tokens = ocrMaxTokens
-      } else {
+      } else if (!isAudioChat) {
         params.modalities = modalities
       }
     }
@@ -466,8 +475,8 @@ export default function NewRun() {
     if (endpoint === '/v1/audio/speech') params.speech_stream = speechStream
     if ((endpoint === '/v1/audio/speech' || endpoint === '/v1/audio/speech/batch') && voice.trim()) params.voice = voice.trim()
     if ((endpoint === '/v1/audio/speech' || endpoint === '/v1/audio/speech/batch') && audioFormat.trim()) params.audio_format = audioFormat.trim()
-    if (endpoint === '/v1/chat/completions' && !isOcr && voice.trim()) params.voice = voice.trim()
-    if (endpoint === '/v1/chat/completions' && !isOcr && audioFormat.trim()) params.audio_format = audioFormat.trim()
+    if (endpoint === '/v1/chat/completions' && !isOcr && !isAudioChat && voice.trim()) params.voice = voice.trim()
+    if (endpoint === '/v1/chat/completions' && !isOcr && !isAudioChat && audioFormat.trim()) params.audio_format = audioFormat.trim()
     if (sessionLength >= 2) {
       params.session_length = sessionLength
       params.session_header = sessionHeader
@@ -493,7 +502,7 @@ export default function NewRun() {
     if (!loads.length || loads.some((load) => load.iterations < 1 || load.concurrency < 1)) {
       return 'Every load setting needs iterations and concurrency of at least 1.'
     }
-    if (endpoint === '/v1/chat/completions' && !tokenizer.trim()) {
+    if (endpoint === '/v1/chat/completions' && !isAudioChat && !tokenizer.trim()) {
       return 'A tokenizer is required for /v1/chat/completions runs.'
     }
     if (endpoint === '/v1/completions' && (!Number.isInteger(maxTokens) || maxTokens < 1)) {
@@ -505,6 +514,7 @@ export default function NewRun() {
         return 'Max tokens must be a positive whole number for OCR runs.'
       }
     }
+    if (isAudioChat && !audioChatFile) return 'A PCM WAV file is required for audio-in chat.'
     if (endpoint === '/v1/images/edits' && !imageFile) {
       return 'An input image is required for /v1/images/edits runs.'
     }
@@ -546,6 +556,7 @@ export default function NewRun() {
         { name: name || null, series: series.trim() || null, params: buildParams() },
         endpoint === '/v1/images/edits' ? imageFile
           : endpoint === '/v1/audio/transcriptions' || endpoint === '/v1/audio/translations' ? audioFile
+          : isAudioChat ? audioChatFile
           : (endpoint === '/v1/chat/completions' && chatWorkload === 'ocr') ? ocrImageFile
           : null,
       )
@@ -595,7 +606,7 @@ export default function NewRun() {
           <div>
             <label>
               Endpoint
-              <HelpHint text="Choose chat, text completions, TTS, text embeddings, rerank, image generation, image editing, or audio transcription. Chat has two workloads (plain chat and OCR — one inline image per request) and requires a tokenizer; completions accept one optionally. Transcription can stream its response; edits, transcriptions and OCR need an uploaded file." />
+              <HelpHint text="Choose chat, text completions, TTS, text embeddings, rerank, image generation, image editing, or audio transcription. Chat supports plain text prompts, inline images for OCR, and inline WAV with tool calls. Image edits and speech-to-text workloads also need an uploaded file." />
             </label>
             <select value={endpoint} onChange={(e) => {
               const next = e.target.value as typeof endpoint
@@ -605,7 +616,7 @@ export default function NewRun() {
               if (next !== '/v1/chat/completions') setOcrImageFile(null)
               setPreview(null)
             }}>
-              <option value="/v1/chat/completions">/v1/chat/completions (chat/ocr)</option>
+              <option value="/v1/chat/completions">/v1/chat/completions (chat, OCR, audio-in)</option>
               <option value="/v1/completions">/v1/completions (text completion)</option>
               <option value="/v1/embeddings">/v1/embeddings (text embeddings)</option>
               <option value="/v1/rerank">/v1/rerank (rerank)</option>
@@ -819,7 +830,7 @@ export default function NewRun() {
             <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               <legend style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', marginBottom: 4 }}>
                 Chat workload
-                <HelpHint text="Plain chat sends a text prompt. OCR sends one inline image plus an extraction prompt with every request — the image is embedded in the request body (inline bytes are the only form the router can read dimensions from). Both use the same endpoint; the workload is recorded and compared across runs." />
+                <HelpHint text="Audio-in chat sends the same PCM WAV with every request. It accepts streamed text and structured tool calls." />
               </legend>
               <div style={{ display: 'flex', gap: 20 }}>
                 <label className="check">
@@ -830,10 +841,14 @@ export default function NewRun() {
                   <input type="radio" name="chat-workload" checked={chatWorkload === 'ocr'} onChange={() => setChatWorkload('ocr')} />
                   OCR
                 </label>
+                <label className="check">
+                  <input type="radio" name="chat-workload" checked={chatWorkload === 'audio'} onChange={() => setChatWorkload('audio')} />
+                  Audio-in chat
+                </label>
               </div>
             </fieldset>
           )}
-          {isChat && !isOcr && (
+          {isChat && !isOcr && !isAudioChat && (
               <div>
                 <label>
                   Modalities
@@ -849,7 +864,7 @@ export default function NewRun() {
           {(isChat || isCompletions) && (
               <div>
                 <label>
-                  Tokenizer {isChat ? '(required)' : '(optional)'}
+                  Tokenizer {isChat && !isAudioChat ? '(required)' : '(optional)'}
                   <HelpHint text={isChat
                     ? "Tokenizer used to count generated tokens for the TPOT estimate. Use the model's own tokenizer, e.g. Qwen/Qwen3-Omni-30B-A3B-Instruct."
                     : "Optional tokenizer for the TPOT estimate. TPOT prefers the server-reported token count from stream usage; the tokenizer is only a fallback, and TPOT is unavailable when neither source provides a count."} />
@@ -878,6 +893,15 @@ export default function NewRun() {
                   onChange={(e) => setOcrMaxTokens(Number(e.target.value))} />
               </div>
           )}
+          {isAudioChat && (
+            <label>
+              Input PCM WAV (required)
+              <input type="file" accept=".wav,audio/wav,audio/x-wav"
+                onChange={(e) => setAudioChatFile(e.target.files?.[0] ?? null)} />
+              {audioChatFile && <span className="muted">Selected: {audioChatFile.name}</span>}
+              <span className="muted"> Tools: get_weather, book_table. {audioChatCapDefault && `Output cap: ${audioChatCapDefault} tokens.`}</span>
+            </label>
+          )}
           {isOcr && (
           <div>
             <label>
@@ -895,7 +919,7 @@ export default function NewRun() {
             )}
           </div>
           )}
-          {(endpoint === '/v1/audio/speech' || endpoint === '/v1/audio/speech/batch' || (isChat && !isOcr)) && <>
+          {(endpoint === '/v1/audio/speech' || endpoint === '/v1/audio/speech/batch' || (isChat && !isOcr && !isAudioChat)) && <>
           <div>
             <label>
               Voice (optional)
@@ -1002,7 +1026,8 @@ export default function NewRun() {
             </label>
             <input type="text" style={{ width: '100%' }} value={prompt} onChange={(e) => setPrompt(e.target.value)}
               placeholder={
-                promptSlot === OCR_SLOT
+                promptSlot === AUDIO_CHAT_SLOT ? (audioChatPromptDefault ?? '')
+                  : promptSlot === OCR_SLOT
                   ? (ocrPromptDefault ?? 'Extract all text from this image.')
                   : promptDefaults[endpoint] ??
                 (endpoint === '/v1/audio/translations'

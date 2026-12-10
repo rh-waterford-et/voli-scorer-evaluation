@@ -183,6 +183,19 @@ other endpoints.
   the cluster before attributing a token-load ranking. Validation candidate
   model: `google/gemma-4-E2B-it` (editable; confirm with a streamed request
   on the intended serving image).
+- **Audio-in chat** on `/v1/chat/completions` sends the same PCM WAV inline
+  with every request, along with a prompt and function tools. The default tools
+  are `get_weather` and `book_table`. On the CLI, use
+  `--workload audio --audio clip.wav`. You can override the tools with
+  `--tools-file tools.json` (an OpenAI-style array of function definitions)
+  and set `--max-tokens` (default 256). TTFT starts at the first visible text
+  or tool-call delta. TPOT for tool calls uses server completion-token counts.
+  Valid calls name a declared tool and provide a JSON object as arguments.
+  Request details show tool names, argument validation, and finish reasons.
+  Compare checks the clip hash and duration, tool definitions, and output cap.
+  For a deployment smoke test, use a clip that asks for a declared tool and
+  confirm that the server returns a valid call. Verify audio token accounting
+  on the deployed EPP before interpreting scorer comparisons.
 - `/v1/completions` sends a streaming text-completion request with an
   explicit, recorded `max_tokens` cap (default 64) and reports TTFT, text
   chunk gaps, an estimated TPOT (server usage when present, else the optional

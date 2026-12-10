@@ -53,6 +53,8 @@ export const api = {
   defaults: () => getJSON<{
     prompt_defaults: Record<string, string>
     rerank_documents_default: string[]
+    audio_chat_prompt_default: string
+    audio_chat_max_tokens_default: number
     ocr_prompt_default: string
     ocr_max_tokens_default: number
   }>('/api/defaults'),
@@ -103,7 +105,7 @@ export const api = {
 
   builtinProfiles: () => getJSON<ProfileListResponse>('/api/profiles'),
 
-  localProfileCheck: (endpoint: string, profiles: ProfileInfo[], workload?: 'chat' | 'ocr') =>
+  localProfileCheck: (endpoint: string, profiles: ProfileInfo[], workload?: 'chat' | 'ocr' | 'audio') =>
     postJSON<ProfilesCheckResponse>('/api/profiles/check-local', {
       endpoint,
       profiles: Object.fromEntries(profiles.map((profile) => [profile.name, profile.scorers.map((scorer) => scorer.type)])),
@@ -116,7 +118,7 @@ export const api = {
   profileCheck: (
     endpoint: string,
     query: { namespace: string; epp_deployment: string; epp_container: string },
-    workload?: 'chat' | 'ocr',
+    workload?: 'chat' | 'ocr' | 'audio',
   ) => {
     const params = new URLSearchParams({ endpoint, ...query, ...(workload ? { workload } : {}) })
     return getJSON<ProfilesCheckResponse>(`/api/profiles/check?${params.toString()}`)

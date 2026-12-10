@@ -20,7 +20,7 @@ import { useTheme } from '../theme'
 import type { ProfilesCheckResponse, RunDetail, ScriptRun } from '../types'
 import { comparisonState, runCoverageOf, coverageLabel, coverageAdvisory, countProfilesWithValue, type CoverageEntry } from '../comparisonPolicy'
 import { METRIC_LABELS, METRIC_ORDER, fmtMs, loadLabel } from '../format'
-import { isTranscription, promptOf, transcriptionModeState, speechModeState, speechSettingsState, speechBatchSettingsState, comparisonRouteOf, documentsOf, isOcrChat, chatWorkloadState, ocrImageHashOf } from '../comparePrompts'
+import { isTranscription, promptOf, transcriptionModeState, speechModeState, speechSettingsState, speechBatchSettingsState, comparisonRouteOf, documentsOf, isOcrChat, isAudioChat, chatWorkload, audioChatInputOf, audioChatToolsOf, chatWorkloadState, ocrImageHashOf } from '../comparePrompts'
 
 type Stat = 'mean' | 'p50' | 'p99'
 
@@ -98,7 +98,7 @@ export default function Compare() {
     // workload selects them (a chat-vs-OCR mix is flagged by the confounder
     // check below).
     const workload = comparisonEndpoint === '/v1/chat/completions'
-      ? (isOcrChat(details[0]) ? 'ocr' : 'chat')
+      ? chatWorkload(details[0])
       : undefined
     setScorerCheck(null)
     setScorerWarningError(false)
@@ -375,7 +375,7 @@ export default function Compare() {
   // script always pins a cap, so null means stripped metadata rather than a
   // server default.
   const maxTokensOf = (detail: RunDetail): number | null | undefined => {
-    if (!isCompletionsRun(detail) && !isOcrChat(detail)) return undefined
+    if (!isCompletionsRun(detail) && !isOcrChat(detail) && !isAudioChat(detail)) return undefined
     return detail.results?.max_tokens ?? detail.params?.max_tokens ?? null
   }
   const maxTokensValues = details.map(maxTokensOf)
@@ -387,7 +387,7 @@ export default function Compare() {
   }
   if (anyCappedRun && knownMaxTokens.length <= 1 && missingMaxTokens > 0) {
     comparisonWarnings.push(
-      `${missingMaxTokens} of the selected completion or OCR run${missingMaxTokens === 1 ? '' : 's'} ` +
+      `${missingMaxTokens} of the selected capped run${missingMaxTokens === 1 ? '' : 's'} ` +
         'have no recorded max_tokens cap; the caps may differ between runs.',
     )
   }
@@ -397,7 +397,7 @@ export default function Compare() {
   // extraction prompt), so the comparison is not equivalent.
   const workloadState = chatWorkloadState(details)
   if (workloadState.mismatch) {
-    mismatched.push('chat workloads (chat vs OCR)')
+    mismatched.push('chat workloads')
   }
 
   // OCR runs: the inline input image dominates request cost; differing
@@ -415,6 +415,14 @@ export default function Compare() {
       `${missingOcrHashes} of the selected OCR run${missingOcrHashes === 1 ? '' : 's'} ` +
         'have no recorded input-image hash; the inputs may differ between runs.',
     )
+  }
+
+  for (const [label, values] of [
+    ['audio-in chat inputs', details.map(audioChatInputOf)],
+    ['audio-in chat tool definitions', details.map(audioChatToolsOf)],
+  ] as const) {
+    if (new Set(values.filter((value) => value != null)).size > 1) mismatched.push(label)
+    if (values.includes(null)) comparisonWarnings.push(`Some runs have no recorded ${label}.`)
   }
 
   // Rerank runs: the document list dominates request cost (one result is

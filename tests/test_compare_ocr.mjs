@@ -7,7 +7,7 @@ const require = createRequire(new URL('../dashboard/frontend/package.json', impo
 const ts = require('typescript')
 const source = await readFile(new URL('../dashboard/frontend/src/comparePrompts.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText
-const { isOcrChat, chatWorkloadState, ocrImageHashOf } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const { isOcrChat, chatWorkloadState, ocrImageHashOf, audioChatInputOf, audioChatToolsOf } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
 
 const chatEndpoint = 'http://example/v1/chat/completions'
 
@@ -44,4 +44,18 @@ test('ocr runs expose their input-image hash with the usual fallbacks', () => {
   assert.equal(ocrImageHashOf(missing), null)
   const plain = { params: { endpoint: '/v1/chat/completions' }, results: { endpoint: chatEndpoint } }
   assert.equal(ocrImageHashOf(plain), undefined)
+})
+
+test('audio chat inputs, duration and tool definitions affect comparisons', () => {
+  const make = (sha256, duration_seconds, toolName) => ({ results: {
+    endpoint: chatEndpoint, workload: 'audio',
+    chat_audio: { sha256, duration_seconds },
+    chat_tools: [{ type: 'function', function: { name: toolName } }],
+  } })
+  const a = make('hash-a', 1, 'get_weather')
+  assert.equal(chatWorkloadState([a, { results: { endpoint: chatEndpoint } }]).mismatch, true)
+  assert.equal(chatWorkloadState([a, make('hash-a', 1, 'get_weather')]).mismatch, false)
+  assert.notEqual(audioChatInputOf(a), audioChatInputOf(make('hash-b', 1, 'get_weather')))
+  assert.notEqual(audioChatInputOf(a), audioChatInputOf(make('hash-a', 2, 'get_weather')))
+  assert.notEqual(audioChatToolsOf(a), audioChatToolsOf(make('hash-a', 1, 'book_table')))
 })

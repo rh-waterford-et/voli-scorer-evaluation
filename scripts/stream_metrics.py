@@ -106,6 +106,23 @@ OCR_MAX_TOKENS = 64
 # --prompt is omitted and served to the dashboard (GET /api/defaults), so
 # the prefilled form value always matches what the CLI would send.
 OCR_PROMPT_DEFAULT = "Extract all text from this image."
+AUDIO_CHAT_PROMPT_DEFAULT = "Follow the request in the audio. Use a tool when appropriate."
+AUDIO_CHAT_MAX_TOKENS = 256
+AUDIO_CHAT_TOOLS = [
+    {"type": "function", "function": {
+        "name": "get_weather",
+        "description": "Look up the weather in a location.",
+        "parameters": {"type": "object", "properties": {"location": {"type": "string"}},
+                       "required": ["location"]},
+    }},
+    {"type": "function", "function": {
+        "name": "book_table",
+        "description": "Request a table at a restaurant.",
+        "parameters": {"type": "object", "properties": {
+            "restaurant": {"type": "string"}, "time": {"type": "string"},
+        }, "required": ["restaurant", "time"]},
+    }},
+]
 
 # Default rerank documents, applied when --documents-file is omitted and
 # served to the dashboard (GET /api/defaults). Three short texts keep smoke
@@ -347,6 +364,62 @@ def load_transcribe_audio(path):
     return audio
 
 
+def inspect_chat_audio(data, name):
+    audio = inspect_transcribe_audio(data, name)
+    if not audio["duration_seconds"]:
+        raise ValueError("audio-in chat requires a complete, nonempty PCM WAV file")
+    return audio
+
+
+def load_chat_tools(path):
+    if path is None:
+        return AUDIO_CHAT_TOOLS
+    tools = json.loads(path.read_text())
+    if not isinstance(tools, list) or not tools:
+        raise ValueError("tools must be a nonempty JSON array of function definitions")
+    names = set()
+    for tool in tools:
+        function = tool.get("function") if isinstance(tool, dict) else None
+        name = function.get("name") if isinstance(function, dict) else None
+        if not isinstance(function, dict) or tool.get("type") != "function" or not isinstance(name, str) or not name.strip():
+            raise ValueError("each tool must declare a function with a name")
+        if name in names:
+            raise ValueError(f"duplicate tool name: {name}")
+        names.add(name)
+    return tools
+
+
+def append_tool_deltas(calls, deltas):
+    """Assemble OpenAI streaming calls by index within a choice."""
+    for delta in deltas:
+        index = delta["index"]
+        if type(index) is not int or index < 0:
+            raise ValueError("invalid tool-call index")
+        call = calls.setdefault(index, {"name": "", "arguments": ""})
+        for key in call:
+            fragment = (delta.get("function") or {}).get(key)
+            if fragment is not None:
+                call[key] += fragment
+
+
+def tool_call_outcomes(choices, tools):
+    names = {tool["function"]["name"] for tool in tools}
+    outcomes = []
+    for calls in choices.values():
+        for call in calls.values():
+            try:
+                # Function arguments must be a JSON object. Reject Python's
+                # nonstandard NaN/Infinity literals, including nested ones.
+                arguments = json.loads(call["arguments"])
+                json.dumps(arguments, allow_nan=False)
+                parsed = isinstance(arguments, dict)
+            except (ValueError, RecursionError):
+                parsed = False
+            outcomes.append({"name": call["name"], "arguments_valid": parsed,
+                             "known_tool": call["name"] in names})
+    return outcomes
+
+
 def percentile(values, quantile):
     if not values:
         return None
@@ -432,6 +505,24 @@ def payload_for(args, prompt, modalities):
             # body in the response.
             payload["stream"] = True
             payload["stream_format"] = "sse"
+        return payload
+
+    if getattr(args, "workload", None) == "audio":
+        encoded = base64.b64encode(args.chat_audio["data"]).decode("ascii")
+        payload = {
+            "model": args.model,
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "input_audio", "input_audio": {"data": encoded, "format": "wav"}},
+            ]}],
+            "tools": args.chat_tools,
+            "tool_choice": "auto",
+            "modalities": ["text"],
+            "max_tokens": args.max_tokens,
+            "stream": True,
+        }
+        if not args.no_usage:
+            payload["stream_options"] = {"include_usage": True}
         return payload
 
     if args.endpoint == "/v1/chat/completions" and getattr(args, "workload", None) == "ocr":
@@ -760,6 +851,10 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
         "e2e_ms": None,
         "response_pod_header": None,
     }
+    audio_chat = getattr(args, "workload", None) == "audio"
+    tool_fragments = {}
+    if audio_chat:
+        result.update(tool_calls=[], tool_call_count=0, finish_reason=None)
     if args.endpoint == "/v1/embeddings":
         result["embedding_dimensions"] = None
     if args.endpoint in IMAGE_ENDPOINTS:
@@ -1055,10 +1150,18 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                 text_piece = ""
                 visible_piece = ""
                 has_audio = False
+                has_tools = False
                 for choice in event.get("choices") or []:
                     if choice.get("finish_reason") is not None:
                         saw_finish = True
                     delta = choice.get("delta") or {}
+                    if audio_chat:
+                        if choice.get("finish_reason") is not None:
+                            result["finish_reason"] = choice["finish_reason"]
+                        if delta.get("tool_calls"):
+                            append_tool_deltas(tool_fragments.setdefault(choice.get("index", 0), {}),
+                                               delta["tool_calls"])
+                            has_tools = True
                     if modality == "audio":
                         has_audio = bool(delta.get("audio") or delta.get("content")) or has_audio
                         continue
@@ -1072,16 +1175,26 @@ def run_request(index, args, prompt, modalities, run_id, session_token=None):
                     visible_piece += content
                     if modality is None and delta.get("audio"):
                         has_audio = True
-                if text_piece:
+                output_arrived = bool(visible_piece or has_tools) if audio_chat else bool(text_piece)
+                if output_arrived:
                     result["text_times"].append(event_time)
+                if text_piece:
                     text_parts.append(text_piece)
-                if visible_piece:
+                if visible_piece or has_tools:
                     result["visible_times"].append(event_time)
+                if visible_piece:
                     visible_parts.append(visible_piece)
                 if has_audio:
                     result["audio_times"].append(event_time)
         if not saw_done and ("audio" in modalities or not saw_finish):
             raise RuntimeError("stream closed without a complete stream marker ([DONE])")
+        if audio_chat:
+            calls = tool_call_outcomes(tool_fragments, args.chat_tools)
+            result.update(tool_calls=calls, tool_call_count=len(calls))
+            if any(not (call["arguments_valid"] and call["known_tool"]) for call in calls):
+                raise RuntimeError("stream returned a tool call with invalid arguments or an unknown tool")
+            if not calls and not "".join(visible_parts).strip():
+                raise RuntimeError("stream completed without visible text or tool calls")
         if not (result["text_times"] or result["audio_times"]):
             raise RuntimeError("stream completed without text or audio data")
         if getattr(args, "workload", None) == "ocr" and not "".join(visible_parts).strip():
@@ -1171,6 +1284,10 @@ def add_metrics(result, tokenizer, modalities):
     if modalities == ["text"] and result["server_completion_tokens"] is not None:
         count = result["server_completion_tokens"]
         basis = "server completion tokens"
+    elif result.get("tool_call_count"):
+        # The client text count omits structured tool output.
+        count = 0
+        basis = None
     result["tpot_basis"] = basis
     result["tpot_estimate_ms"] = (
         (text_times[-1] - text_times[0]) * 1000 / (count - 1)
@@ -1691,6 +1808,10 @@ def print_run_report(run, args, modalities):
     print(f"  EPP profile:  {run['profile']}")
     print(f"  Scorer:       {run['scorer']}")
     print(f"  Output:       {', '.join(modalities)}")
+    if args.workload == "audio":
+        print("  Workload:     Audio-in chat (inline WAV and tools)")
+        print(f"  Input audio:  {args.chat_audio['name']} ({args.chat_audio['duration_seconds']} s)")
+        print(f"  Max tokens:   {args.max_tokens}")
     if args.endpoint == "/v1/chat/completions" and args.workload == "ocr":
         ocr_image = public_edit_image(args.ocr_image) or {}
         dimensions = ocr_image.get("dimensions")
@@ -2090,7 +2211,7 @@ def main():
     parser.add_argument("--prompt", help="Request prompt; a sensible default per endpoint is applied when omitted. For /v1/audio/transcriptions the prompt is an optional recognition hint and is never defaulted.")
     parser.add_argument("--prompts-file", type=Path, help="One prompt per nonempty line; cycles through them.")
     parser.add_argument("--documents-file", type=Path, help="Rerank documents, one per nonempty line (default: three short built-in documents). Sent with every request; the effective list is recorded with the run. Use a larger fixed corpus for live scorer comparisons.")
-    parser.add_argument("--workload", choices=("chat", "ocr"), default="chat", help="Chat-completions workload: plain chat, or OCR — one inline image plus an extraction prompt per request. Applies only to /v1/chat/completions.")
+    parser.add_argument("--workload", choices=("chat", "ocr", "audio"), default="chat", help="Chat-completions workload: plain chat, inline OCR, or inline WAV with function tools.")
     parser.add_argument("--modalities", default=None, help="Chat-completions output: text, audio, or text,audio (default). Applies to the plain chat workload only; OCR requests text output.")
     parser.add_argument("--voice", help="Optional audio voice passed to the API.")
     parser.add_argument("--audio-format", help="Optional audio format passed to the API.")
@@ -2117,6 +2238,7 @@ def main():
     parser.add_argument("--profile", help="EPP scheduling profile for a single-profile run; 'default' sends no selection header.")
     parser.add_argument("--profile-header", default=DEFAULT_PROFILE_HEADER,
                         help="Request header used to select named EPP profiles (default: %(default)s).")
+    parser.add_argument("--tools-file", type=Path, help="JSON array of function tools for audio-in chat.")
     parser.add_argument("--tokenizer", help="Tokenizer name or local model directory.")
     parser.add_argument("--namespace", default="vllm-omni-validation")
     parser.add_argument("--gateway-name", default="inference-gateway")
@@ -2138,7 +2260,7 @@ def main():
         for profile, scorer in PROFILE_SCORERS.items():
             print(f"  {profile:<31} {scorer}")
         return
-    if args.endpoint == "/v1/chat/completions" and not args.tokenizer:
+    if args.endpoint == "/v1/chat/completions" and args.workload != "audio" and not args.tokenizer:
         parser.error("--tokenizer is required for chat-completions runs")
     if args.iterations < 1 or args.concurrency < 1 or args.timeout <= 0 or args.gateway_wait < 0:
         parser.error("iterations and concurrency must be positive; timeout must be positive; gateway-wait cannot be negative")
@@ -2155,7 +2277,8 @@ def main():
     plan, suite_mode = suite_plan(args, parser)
     if args.workload != "chat" and args.endpoint != "/v1/chat/completions":
         parser.error("--workload applies only to /v1/chat/completions runs")
-    ocr_chat = args.endpoint == "/v1/chat/completions" and args.workload == "ocr"
+    ocr_chat = args.workload == "ocr"
+    audio_chat = args.workload == "audio"
     if args.size and args.endpoint not in IMAGE_ENDPOINTS:
         parser.error("--size applies only to image-generation and image-edit runs")
     if args.image and args.endpoint != "/v1/images/edits" and not ocr_chat:
@@ -2164,8 +2287,12 @@ def main():
         parser.error("--image is required for /v1/images/edits runs")
     if ocr_chat and not args.image:
         parser.error("--image is required for OCR chat runs")
-    if args.audio and args.endpoint not in TRANSCRIPTION_ENDPOINTS:
-        parser.error("--audio applies only to /v1/audio/transcriptions and /v1/audio/translations runs")
+    if args.tools_file and not audio_chat:
+        parser.error("--tools-file applies only to audio-in chat")
+    if audio_chat and not args.audio:
+        parser.error("--audio is required for audio-in chat")
+    if args.audio and args.endpoint not in TRANSCRIPTION_ENDPOINTS and not audio_chat:
+        parser.error("--audio applies only to transcription, translation and audio-in chat runs")
     if args.endpoint in TRANSCRIPTION_ENDPOINTS and not args.audio:
         parser.error(f"--audio is required for {args.endpoint} runs")
     if args.language and args.endpoint != "/v1/audio/transcriptions":
@@ -2176,18 +2303,28 @@ def main():
         parser.error("--no-speech-stream applies only to /v1/audio/speech runs")
     if args.documents_file and args.endpoint != "/v1/rerank":
         parser.error("--documents-file applies only to /v1/rerank runs")
-    if args.max_tokens is not None and args.endpoint != "/v1/completions" and not ocr_chat:
-        parser.error("--max-tokens applies only to /v1/completions and OCR chat runs")
+    if args.max_tokens is not None and args.endpoint != "/v1/completions" and not (ocr_chat or audio_chat):
+        parser.error("--max-tokens applies only to /v1/completions, OCR and audio-in chat runs")
     if args.max_tokens is not None and args.max_tokens < 1:
         parser.error("--max-tokens must be a positive integer")
     if args.endpoint == "/v1/completions" and (args.voice or args.audio_format):
         parser.error("--voice and --audio-format do not apply to /v1/completions runs")
-    if ocr_chat and (args.voice or args.audio_format or args.modalities is not None):
+    if (ocr_chat or audio_chat) and (args.voice or args.audio_format or args.modalities is not None):
         parser.error("--voice, --audio-format and --modalities apply to the plain chat workload only")
     if args.endpoint == "/v1/completions" and args.max_tokens is None:
         args.max_tokens = COMPLETIONS_MAX_TOKENS
     if ocr_chat and args.max_tokens is None:
         args.max_tokens = OCR_MAX_TOKENS
+    if audio_chat:
+        try:
+            data = args.audio.read_bytes()
+            args.chat_audio = inspect_chat_audio(data, args.audio.name)
+            args.chat_audio["data"] = data
+            args.chat_tools = load_chat_tools(args.tools_file)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        if args.max_tokens is None:
+            args.max_tokens = AUDIO_CHAT_MAX_TOKENS
     args.edit_image = load_edit_image(args.image) if args.endpoint == "/v1/images/edits" else None
     args.ocr_image = load_edit_image(args.image) if ocr_chat else None
     args.transcribe_audio = (
@@ -2198,7 +2335,10 @@ def main():
     # recognition/translation hint that is never defaulted. The OCR workload
     # has its own extraction default.
     if args.prompt is None:
-        args.prompt = OCR_PROMPT_DEFAULT if ocr_chat else PROMPT_DEFAULTS.get(args.endpoint)
+        if audio_chat:
+            args.prompt = AUDIO_CHAT_PROMPT_DEFAULT
+        else:
+            args.prompt = OCR_PROMPT_DEFAULT if ocr_chat else PROMPT_DEFAULTS.get(args.endpoint)
     if args.endpoint == "/v1/embeddings":
         modalities = ["embedding"]
     elif args.endpoint in IMAGE_ENDPOINTS:
@@ -2213,9 +2353,7 @@ def main():
         modalities = ["text"]
     elif args.endpoint == "/v1/rerank":
         modalities = ["rerank"]
-    elif ocr_chat:
-        # The OCR workload requests text output only; --modalities is
-        # rejected for it above.
+    elif ocr_chat or audio_chat:
         modalities = ["text"]
     else:
         modalities = [part.strip() for part in (args.modalities or "text,audio").split(",")]
@@ -2353,6 +2491,13 @@ def main():
             payload.update({
                 "workload": "ocr",
                 "ocr_image": public_edit_image(args.ocr_image),
+                "max_tokens": args.max_tokens,
+            })
+        if audio_chat:
+            payload.update({
+                "workload": "audio",
+                "chat_audio": {key: value for key, value in args.chat_audio.items() if key != "data"},
+                "chat_tools": args.chat_tools,
                 "max_tokens": args.max_tokens,
             })
         args.output_json.write_text(json.dumps(payload, indent=2) + "\n")

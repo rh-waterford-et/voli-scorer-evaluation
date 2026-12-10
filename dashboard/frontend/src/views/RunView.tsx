@@ -221,6 +221,14 @@ function RequestsTable({ run, isTranscription }: { run: ScriptRun; isTranscripti
           {r.transcript_chars != null && !r.transcript_empty && r.text && (
             <div className="muted">Transcript: {r.text}</div>
           )}
+          {r.tool_call_count != null && (
+            <div>
+              Tool calls: {r.tool_call_count} · Finish: {r.finish_reason ?? '—'}
+              {r.tool_calls?.map((call, index) => (
+                <div key={index}>{call.name || 'Unnamed tool'} · {call.arguments_valid ? 'JSON object' : 'Invalid arguments'}{call.known_tool ? '' : ' · Unknown tool'}</div>
+              ))}
+            </div>
+          )}
           {r.missing_modalities?.length ? (
             <div className="warn-text">Missing modalities: {r.missing_modalities.join(', ')}</div>
           ) : null}
@@ -325,9 +333,10 @@ export default function RunView() {
         : '/v1/chat/completions')
     // Chat runs carry workload-conditional caveats: an OCR run must be
     // checked as OCR, not as the default plain-chat workload.
+    const recordedWorkload = detail.results?.workload ?? params?.workload
     const workload = endpoint === '/v1/chat/completions' &&
-      (detail.results?.workload ?? params?.workload) === 'ocr'
-      ? ('ocr' as const)
+      (recordedWorkload === 'ocr' || recordedWorkload === 'audio')
+      ? recordedWorkload
       : undefined
     setCaveatNotes([])
     setScorerWarningError(false)
@@ -612,6 +621,13 @@ export default function RunView() {
               {' '}({detail.results.edit_image.bytes ?? '—'} B, sha256{' '}
               <code>{(detail.results.edit_image.sha256 ?? '').slice(0, 12) || '—'}</code>)
             </>
+          )}
+          {detail.results?.workload === 'audio' && (
+            <div className="muted">
+              Audio-in chat · {detail.results.chat_audio?.name} · {detail.results.chat_audio?.duration_seconds} s ·
+              sha256 <code>{detail.results.chat_audio?.sha256}</code> ·
+              Tools: {detail.results.chat_tools?.map((tool) => tool.function.name).join(', ')}
+            </div>
           )}
           {detail.results?.ocr_image && (
             <>

@@ -47,9 +47,8 @@ class RunParams(BaseModel):
     # Rerank documents, multi-line; each nonempty line is one document. Empty
     # means the script's built-in default set.
     documents_text: Optional[str] = None
-    # Chat-completions workload: None or "chat" = plain chat; "ocr" = one
-    # inline image plus an extraction prompt per request.
-    workload: Optional[Literal["chat", "ocr"]] = None
+    # Chat workloads use either text alone, an inline OCR image, or an inline WAV with tools.
+    workload: Optional[Literal["chat", "ocr", "audio"]] = None
     modalities: str = "text,audio"  # plain chat-completions output only
     voice: Optional[str] = None
     audio_format: Optional[str] = None
@@ -59,7 +58,7 @@ class RunParams(BaseModel):
     # /v1/audio/speech delivery mode: True = streaming SSE (the tool's
     # default), False = complete audio response body.
     speech_stream: bool = True
-    # /v1/completions and OCR chat output token cap; None = the script's
+    # Output cap for completions and inline chat workloads; None = the script's
     # pinned default. Always sent and recorded, never a silent server default.
     max_tokens: Optional[int] = Field(default=None, ge=1)
     # Server-side path to the uploaded run input file (image edit, OCR chat
@@ -69,7 +68,7 @@ class RunParams(BaseModel):
     # Uploaded-input metadata kept with the run for Compare confounders:
     # {name, bytes, sha256, format?, dimensions?/duration_seconds?}
     input_info: Optional[dict] = None
-    tokenizer: Optional[str] = None  # required for /v1/chat/completions
+    tokenizer: Optional[str] = None  # required for plain and OCR chat
     api_key: Optional[str] = None
 
     session_length: int = Field(default=0, ge=0)  # 0 disables; >= 2 groups sessions
@@ -93,7 +92,7 @@ class RunParams(BaseModel):
     @model_validator(mode="after")
     def _check(self):
         validate_headers(self.profile_header, self.session_header, bool(self.session_length))
-        ocr_chat = self.endpoint == "/v1/chat/completions" and self.workload == "ocr"
+        inline_chat = self.endpoint == "/v1/chat/completions" and self.workload in ("ocr", "audio")
         if self.workload is not None and self.endpoint != "/v1/chat/completions":
             raise ValueError("workload applies only to /v1/chat/completions runs")
         if self.transcription_stream and self.endpoint not in ("/v1/audio/transcriptions", "/v1/audio/translations"):
@@ -106,13 +105,13 @@ class RunParams(BaseModel):
             items = [line for line in (self.prompts_text or "").splitlines() if line.strip()]
             if len(items) > 32:
                 raise ValueError("/v1/audio/speech/batch sends at most 32 items (the upstream default cap); the prompts text has more nonempty lines")
-        if self.max_tokens is not None and self.endpoint != "/v1/completions" and not ocr_chat:
-            raise ValueError("max_tokens applies only to /v1/completions and OCR chat runs")
-        if ocr_chat and (self.voice or self.audio_format):
+        if self.max_tokens is not None and self.endpoint != "/v1/completions" and not inline_chat:
+            raise ValueError("max_tokens applies only to /v1/completions, OCR and audio-in chat runs")
+        if inline_chat and (self.voice or self.audio_format):
             raise ValueError("voice and audio_format apply to the plain chat workload only")
         if (self.documents_text or "").strip() and self.endpoint != "/v1/rerank":
             raise ValueError("documents_text applies only to /v1/rerank runs")
-        if self.endpoint == "/v1/chat/completions" and not (self.tokenizer or "").strip():
+        if self.endpoint == "/v1/chat/completions" and self.workload != "audio" and not (self.tokenizer or "").strip():
             raise ValueError("tokenizer is required for /v1/chat/completions runs")
         if self.session_length == 1:
             raise ValueError("session_length must be 0 (disabled) or at least 2")
@@ -167,15 +166,15 @@ class RunParams(BaseModel):
         for setting in self.runs:
             argv += ["--run", f"{setting.iterations}x{setting.concurrency}"]
         if self.endpoint == "/v1/chat/completions":
-            argv += ["--tokenizer", self.tokenizer.strip()]
-            if self.workload == "ocr":
-                # The OCR workload: text output only (no --modalities), the
-                # pinned token cap, and the uploaded input image.
-                argv += ["--workload", "ocr"]
+            if (self.tokenizer or "").strip():
+                argv += ["--tokenizer", self.tokenizer.strip()]
+            if self.workload in ("ocr", "audio"):
+                argv += ["--workload", self.workload]
                 if self.max_tokens is not None:
                     argv += ["--max-tokens", str(self.max_tokens)]
                 if self.input_file:
-                    argv += ["--image", self.input_file]
+                    flag = "--image" if self.workload == "ocr" else "--audio"
+                    argv += [flag, self.input_file]
             else:
                 argv += ["--modalities", self.modalities]
             if self.no_usage:

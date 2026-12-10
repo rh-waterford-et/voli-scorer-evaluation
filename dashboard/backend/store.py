@@ -67,6 +67,8 @@ def normalize_output(document) -> Optional[dict]:
             "speech_stream": document.get("speech_stream"),
             "workload": document.get("workload"),
             "ocr_image": document.get("ocr_image"),
+            "chat_audio": document.get("chat_audio"),
+            "chat_tools": document.get("chat_tools"),
             "prompts": document.get("prompts"),
             "max_tokens": document.get("max_tokens"),
             "rerank_documents": document.get("rerank_documents"),
@@ -87,6 +89,8 @@ def normalize_output(document) -> Optional[dict]:
             "speech_stream": document.get("speech_stream"),
             "workload": document.get("workload"),
             "ocr_image": document.get("ocr_image"),
+            "chat_audio": document.get("chat_audio"),
+            "chat_tools": document.get("chat_tools"),
             "prompts": document.get("prompts"),
             "max_tokens": document.get("max_tokens"),
             "rerank_documents": document.get("rerank_documents"),
@@ -285,6 +289,8 @@ class RunStore:
         speech_stream = None
         workload = None
         ocr_image = None
+        chat_audio = None
+        chat_tools = None
         prompts = None
         max_tokens = None
         rerank_documents = None
@@ -321,6 +327,8 @@ class RunStore:
                 speech_stream = normalized.get("speech_stream")
             workload = workload or normalized.get("workload")
             ocr_image = ocr_image or normalized.get("ocr_image")
+            chat_audio = chat_audio or normalized.get("chat_audio")
+            chat_tools = chat_tools or normalized.get("chat_tools")
             if prompts is None:
                 prompts = normalized.get("prompts")
             if max_tokens is None:
@@ -357,6 +365,9 @@ class RunStore:
         elif params.get("endpoint") == "/v1/chat/completions" and params.get("workload") == "ocr":
             workload = workload or params.get("workload")
             ocr_image = ocr_image or params.get("input_info")
+        elif params.get("endpoint") == "/v1/chat/completions" and params.get("workload") == "audio":
+            workload = workload or "audio"
+            chat_audio = chat_audio or params.get("input_info")
         language = language or params.get("language")
         if transcription_stream is None:
             transcription_stream = params.get("transcription_stream")
@@ -370,6 +381,7 @@ class RunStore:
                 "language": language, "transcription_stream": transcription_stream,
                 "speech_stream": speech_stream,
                 "workload": workload, "ocr_image": ocr_image,
+                "chat_audio": chat_audio, "chat_tools": chat_tools,
                 "prompts": prompts, "max_tokens": max_tokens,
                 "rerank_documents": rerank_documents,
                 "profile_header": profile_header,

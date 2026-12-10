@@ -318,6 +318,8 @@ class RunManager:
         if (params.endpoint == "/v1/chat/completions" and params.workload == "ocr"
                 and not params.input_file):
             params = params.model_copy(update={"input_file": "YOUR_IMAGE_PATH"})
+        if params.endpoint == "/v1/chat/completions" and params.workload == "audio" and not params.input_file:
+            params = params.model_copy(update={"input_file": "YOUR_AUDIO_PATH"})
         run_id, attempts = self.plan(params)
         return {
             "run_id": run_id,

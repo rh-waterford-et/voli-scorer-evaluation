@@ -111,10 +111,24 @@ export function isChatRun(detail: RunDetail): boolean {
     (detail.results?.endpoint ?? '').endsWith('/v1/chat/completions')
 }
 
-// A chat run's workload: "ocr" when recorded, otherwise the default plain
-// chat workload — older runs and pre-OCR CLI reports carry no field.
-export function chatWorkload(detail: RunDetail): 'chat' | 'ocr' {
-  return detail.results?.workload === 'ocr' || detail.params?.workload === 'ocr' ? 'ocr' : 'chat'
+export function chatWorkload(detail: RunDetail): 'chat' | 'ocr' | 'audio' {
+  const workload = detail.results?.workload ?? detail.params?.workload
+  return workload === 'ocr' || workload === 'audio' ? workload : 'chat'
+}
+
+export function isAudioChat(detail: RunDetail): boolean {
+  return isChatRun(detail) && chatWorkload(detail) === 'audio'
+}
+
+export function audioChatInputOf(detail: RunDetail): string | null | undefined {
+  if (!isAudioChat(detail)) return undefined
+  const audio = detail.results?.chat_audio ?? detail.params?.input_info
+  return audio?.sha256 ? JSON.stringify([audio.sha256, audio.duration_seconds ?? null]) : null
+}
+
+export function audioChatToolsOf(detail: RunDetail): string | null | undefined {
+  if (!isAudioChat(detail)) return undefined
+  return detail.results?.chat_tools ? JSON.stringify(detail.results.chat_tools) : null
 }
 
 export function isOcrChat(detail: RunDetail): boolean {
@@ -126,7 +140,7 @@ export function isOcrChat(detail: RunDetail): boolean {
 // is not equivalent.
 export function chatWorkloadState(details: RunDetail[]): { mismatch: boolean } {
   const workloads = details.filter(isChatRun).map(chatWorkload)
-  return { mismatch: workloads.includes('chat') && workloads.includes('ocr') }
+  return { mismatch: new Set(workloads).size > 1 }
 }
 
 // OCR runs: the inline input image dominates request cost. Hash comes from

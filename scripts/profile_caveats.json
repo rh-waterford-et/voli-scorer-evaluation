@@ -108,6 +108,17 @@
       "caveats": [
         {
           "endpoints": [
+            "/v1/chat/completions"
+          ],
+          "workloads": [
+            "audio"
+          ],
+          "status": "warning",
+          "reason": "Verify inline audio handling in the deployed cache producer.",
+          "details": "Check whether the deployed router uses audio identity or an estimated token span for prefix matching. Repeated requests reuse the same audio clip."
+        },
+        {
+          "endpoints": [
             "/v1/embeddings"
           ],
           "status": "warning",
@@ -255,6 +266,17 @@
     },
     "token-load-scorer": {
       "caveats": [
+        {
+          "endpoints": [
+            "/v1/chat/completions"
+          ],
+          "workloads": [
+            "audio"
+          ],
+          "status": "warning",
+          "reason": "Verify inline audio token accounting on the deployed router.",
+          "details": "The audio-in chat workload embeds a WAV as input_audio. Check whether the deployed parser and token producer account for the audio and how its estimated cost changes with clip length before attributing routing to this scorer."
+        },
         {
           "endpoints": [
             "/v1/embeddings"
@@ -419,6 +441,17 @@
     },
     "mm-embeddings-cache-scorer": {
       "caveats": [
+        {
+          "endpoints": [
+            "/v1/chat/completions"
+          ],
+          "workloads": [
+            "audio"
+          ],
+          "status": "warning",
+          "reason": "Verify inline audio support in the deployed cache producer.",
+          "details": "Check whether the deployed router and serving stack can route for audio encoder-cache reuse. The benchmark sends the same clip with every request."
+        },
         {
           "endpoints": [
             "/v1/completions",
