@@ -42,6 +42,11 @@ ACTIVE_STATUSES = {"queued", "running"}
 LOG_TAIL_LINES = 1000
 
 
+def relative_path(value: str) -> str:
+    """Make an absolute path relative to the benchmark working directory."""
+    return os.path.relpath(value, REPO_DIR) if os.path.isabs(value) else value
+
+
 def benchmark_command() -> list[str]:
     python = os.environ.get("VOLI_BENCH_PYTHON") or sys.executable
     override = os.environ.get("VOLI_BENCH_CMD")
@@ -80,6 +85,14 @@ class ManagedRun:
             subscriber.put(event)
 
     def _append_log(self, stream: str, line: str) -> None:
+        # Tracebacks can resolve files to absolute paths even when the command
+        # uses relative paths.
+        line = re.sub(
+            r'(File ")(/[^"]+)',
+            lambda match: match.group(1) + relative_path(match.group(2)),
+            line,
+        )
+        line = line.replace(str(REPO_DIR) + os.sep, "")
         with self._lock:
             self._log_tail.append(line)
             if self._log_file is not None and not self._log_file.closed:
@@ -277,7 +290,15 @@ class RunManager:
             documents_path = self.store.documents_path(run_id)
         for index, profile in enumerate(params.profile_names, start=1):
             result_path = self.store.profile_result_path(run_id, profile, index)
-            argv = self.command + params.attempt_argv(profile, result_path, prompts_path, documents_path)
+            argv = [relative_path(value) for value in self.command]
+            argv += params.attempt_argv(profile, result_path, prompts_path, documents_path)
+            path_options = {
+                "--output-json", "--prompts-file", "--documents-file",
+                "--image", "--audio", "--tokenizer",
+            }
+            for position in range(len(argv) - 1):
+                if argv[position] in path_options:
+                    argv[position + 1] = relative_path(argv[position + 1])
             attempts.append({
                 "name": profile,
                 "status": "queued",
@@ -317,7 +338,11 @@ class RunManager:
                 label = f"{profiles[0]} + {len(profiles) - 1} more"
             else:
                 label = profiles[0] if profiles else "run"
-        meta = self.store.create(run_id, label, params.model_dump(), series=series)
+        stored_params = params.model_dump()
+        for key in ("input_file", "tokenizer"):
+            if stored_params.get(key):
+                stored_params[key] = relative_path(stored_params[key])
+        meta = self.store.create(run_id, label, stored_params, series=series)
         profiles_dir = self.store.run_dir(run_id) / "profiles"
         profiles_dir.mkdir(parents=True, exist_ok=True)
         if (params.prompts_text or "").strip():

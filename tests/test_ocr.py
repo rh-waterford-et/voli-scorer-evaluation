@@ -444,7 +444,9 @@ class OcrRoundTripTests(unittest.TestCase):
             attempts = manager.plan(params, run_id)[1]
             argv = attempts[0]["argv"]
             self.assertEqual(argv[argv.index("--workload") + 1], "ocr")
-            self.assertEqual(argv[argv.index("--image") + 1], params.input_file)
+            self.assertEqual(
+                (ROOT / argv[argv.index("--image") + 1]).resolve(), Path(params.input_file).resolve()
+            )
             self.assertEqual(argv[argv.index("--max-tokens") + 1], "32")
             self.assertNotIn("--modalities", argv)
 

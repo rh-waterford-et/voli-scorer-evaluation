@@ -348,8 +348,9 @@ in the live config (e.g. `queue`, `activeRequest`, `maxScore`); instantiating
 brand-new plugin types with parameters is out of scope for now.
 
 Each stored run keeps `meta.json`, the full `log.txt`, and the per-profile
-result JSON, so history survives backend restarts. If the backend restarts
-while a run is active, the run is marked `interrupted` (the orphaned
+result JSON, so history survives backend restarts. New runs record benchmark
+and input paths relative to the repository in metadata and logs. If the
+backend restarts while a run is active, the run is marked `interrupted` (the orphaned
 subprocess is not tracked); avoid restarting the backend mid-run.
 
 ## API summary

@@ -8,10 +8,12 @@ and a run would load one attempt's data twice.
 """
 
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "dashboard" / "backend"))
@@ -46,6 +48,44 @@ class ProfileResultPathTests(unittest.TestCase):
         for run_id, attempts in self.plan([base + "a", base + "b"]):
             files = [attempt["result_file"] for attempt in attempts]
             self.assertEqual(len(set(files)), 2)
+
+    def test_run_uses_relative_paths_and_keeps_results_loadable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = RunStore(Path(temp))
+            input_path, input_info = store.save_run_input("run-x", b"image bytes", "source.png")
+            params = RunParams(
+                endpoint="/v1/images/edits", profiles=["default"],
+                input_file=str(input_path), input_info=input_info,
+                prompts_text="first prompt\nsecond prompt",
+                runs=[{"iterations": 1, "concurrency": 1}],
+            )
+            stub = ROOT / "dashboard" / "dev" / "stub_benchmark.py"
+            with patch.dict(os.environ, {"VOLI_BENCH_CMD": str(stub)}):
+                manager = RunManager(store)
+                run = manager.create("test", params, run_id="run-x")
+                run._thread.join(10)
+            self.assertEqual(run.status, "completed")
+            self.assertEqual(store.load_results(run.meta)["edit_image"]["name"], "source.png")
+
+            saved = store.load_meta("run-x")
+            argv = saved["profiles"][0]["argv"]
+            for flag in ("--output-json", "--prompts-file", "--image"):
+                value = argv[argv.index(flag) + 1]
+                self.assertFalse(Path(value).is_absolute(), value)
+                self.assertTrue((ROOT / value).is_file(), value)
+            self.assertFalse(Path(argv[0]).is_absolute())
+            self.assertFalse(Path(argv[1]).is_absolute())
+            self.assertFalse(Path(saved["params"]["input_file"]).is_absolute())
+            self.assertNotIn(str(ROOT), store.meta_path("run-x").read_text())
+            self.assertNotIn(str(ROOT), store.log_path("run-x").read_text())
+            self.assertNotIn(f'"{temp}/', store.meta_path("run-x").read_text())
+            self.assertNotIn(f": {temp}/", store.log_path("run-x").read_text())
+            self.assertIn("Saved detailed JSON:", store.log_path("run-x").read_text())
+
+            run._append_log("stderr", f'  File "{ROOT}/scripts/stream_metrics.py", line 1')
+            self.assertNotIn(str(ROOT), run._log_tail[-1])
+            run._append_log("stderr", '  File "/usr/lib/python3/example.py", line 1')
+            self.assertNotIn('File "/', run._log_tail[-1])
 
     def test_colliding_attempts_load_both_results(self):
         # The original bug: both attempts resolved to one file, so the second
