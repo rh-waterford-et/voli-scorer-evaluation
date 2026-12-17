@@ -9,9 +9,9 @@ The version label in the dashboard's top bar identifies the built frontend;
 when reporting issues, include it.
 
 ## Unreleased
+- 
 
-
-## ## 0.1.18 — 2026-12-17
+## 0.1.18 — 2026-12-17
 
 - Trim surrounding whitespace from gateway and cluster settings before lookups and benchmark runs.
 - Add audio-in chat with streamed tool-call validation and comparisons across matching inputs and tool definitions.
