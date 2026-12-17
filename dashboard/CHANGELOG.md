@@ -10,26 +10,19 @@ when reporting issues, include it.
 
 ## Unreleased
 
+
+## ## 0.1.18 — 2026-12-17
+
 - Trim surrounding whitespace from gateway and cluster settings before lookups and benchmark runs.
-
 - Add audio-in chat with streamed tool-call validation and comparisons across matching inputs and tool definitions.
-
 - Store dashboard benchmark paths relative to the repository in run metadata and logs.
-
 - Keep New Run's detected profiles and selection header when switching views. Changing the EPP target clears discovery.
-
 - Name HTML exports using the lowercase run name, with the stored run ID as a fallback.
-
 - Hide and omit the default weight for a lone scorer in Builder. Preserve custom weights and keep weights explicit for profiles with multiple scorers.
-
 - Let Builder create and edit picker-only profiles for baselines. EPP score collection treats zero totals as complete when the profile has no scorers.
-
 - Show serving-pod attribution and EPP picker selections separately in RunView and HTML exports, with coverage from saved results.
-
 - Read weighted EPP candidate totals from llm-d-router v1.1’s endpoint-ID map as well as the older list format. Missing or malformed totals still produce partial score records.
-
 - Detect the EPP profile selection header when loading profiles from a cluster. Named runs can also use a manual override or `--profile-header`; the cluster-default run stays header-free. Record the header used by named profiles in JSON and HTML exports.
-
 
 ## 0.1.17 — 2026-12-03
 
