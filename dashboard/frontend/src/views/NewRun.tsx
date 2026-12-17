@@ -101,7 +101,7 @@ export default function NewRun() {
   const [warningError, setWarningError] = useState<string | null>(null)
   const [liveCheck, setLiveCheck] = useState<'not_checked' | 'checking' | 'ok' | 'unavailable'>('not_checked')
   const [profileError, setProfileError] = useState<string | null>(null)
-  const profileTarget = JSON.stringify([namespace, eppDeployment, eppContainer])
+  const profileTarget = JSON.stringify([namespace.trim(), eppDeployment.trim(), eppContainer.trim()])
   const [clusterInfo, setClusterInfo] = useState<ClusterProfiles | null>(() =>
     discoveredProfiles?.target === profileTarget ? discoveredProfiles.profiles : null,
   )
@@ -355,7 +355,9 @@ export default function NewRun() {
     eppWait, timeoutSeconds,
   ])
 
-  const changeProfileTarget = (setValue: (value: string) => void, value: string) => {
+  const changeProfileTarget = (current: string, setValue: (value: string) => void, value: string) => {
+    setValue(value)
+    if (current.trim() === value.trim()) return
     // A response for the old target may still arrive after an edit.
     profileLoadRevision.current += 1
     if (clusterInfo || loadingProfiles) setSelectedProfiles(new Set())
@@ -363,7 +365,6 @@ export default function NewRun() {
     setClusterInfo(null)
     setProfileError(null)
     setPreview(null)
-    setValue(value)
   }
 
   const loadFromCluster = async () => {
@@ -653,7 +654,7 @@ export default function NewRun() {
               Namespace
               <HelpHint text="Cluster namespace for the read-only oc lookups: pod names, Gateway logs, EPP config. Needs a valid oc login; without it, latency still works but routing shows 'unknown'. The placeholder is an example." />
             </label>
-            <input type="text" value={namespace} onChange={(e) => changeProfileTarget(setNamespace, e.target.value)} placeholder={PLACEHOLDERS.namespace} />
+            <input type="text" value={namespace} onChange={(e) => changeProfileTarget(namespace, setNamespace, e.target.value)} placeholder={PLACEHOLDERS.namespace} />
           </div>
         </div>
       </div>
@@ -693,8 +694,8 @@ export default function NewRun() {
               <HelpHint text="Where to read the live EPP plugin ConfigMap from when using 'Load from cluster'. The placeholders are examples." />
             </label>
             <div style={{ display: 'flex', gap: 8 }}>
-              <input type="text" value={eppDeployment} onChange={(e) => changeProfileTarget(setEppDeployment, e.target.value)} placeholder={PLACEHOLDERS.eppDeployment} />
-              <input type="text" value={eppContainer} onChange={(e) => changeProfileTarget(setEppContainer, e.target.value)} placeholder={PLACEHOLDERS.eppContainer} />
+              <input type="text" value={eppDeployment} onChange={(e) => changeProfileTarget(eppDeployment, setEppDeployment, e.target.value)} placeholder={PLACEHOLDERS.eppDeployment} />
+              <input type="text" value={eppContainer} onChange={(e) => changeProfileTarget(eppContainer, setEppContainer, e.target.value)} placeholder={PLACEHOLDERS.eppContainer} />
             </div>
           </div>
           <div style={{ alignSelf: 'end' }}>

@@ -88,11 +88,11 @@ def profiles():
 
 @app.get("/api/profiles/cluster")
 def profiles_cluster(
-    namespace: str = "vllm-omni-validation",
-    epp_deployment: str = "endpoint-picker-epp",
-    epp_container: str = "epp",
-    configmap: Optional[str] = None,
-    config_key: Optional[str] = None,
+    namespace: bench.TrimmedStr = "vllm-omni-validation",
+    epp_deployment: bench.TrimmedStr = "endpoint-picker-epp",
+    epp_container: bench.TrimmedStr = "epp",
+    configmap: Optional[bench.TrimmedStr] = None,
+    config_key: Optional[bench.TrimmedStr] = None,
 ):
     """Live EPP scheduling profiles. Read-only: `oc get deployment/configmap`."""
     return cluster.discover_profiles(namespace, epp_deployment, epp_container, configmap, config_key)
@@ -101,9 +101,9 @@ def profiles_cluster(
 @app.get("/api/profiles/check")
 def profiles_check(
     endpoint: str,
-    namespace: str = "vllm-omni-validation",
-    epp_deployment: str = "endpoint-picker-epp",
-    epp_container: str = "epp",
+    namespace: bench.TrimmedStr = "vllm-omni-validation",
+    epp_deployment: bench.TrimmedStr = "endpoint-picker-epp",
+    epp_container: bench.TrimmedStr = "epp",
     workload: Optional[str] = None,
 ):
     """Scorer operability per profile: curated caveats (endpoint- and
@@ -194,11 +194,11 @@ def profiles_check_local(request: LocalProfileCheckRequest):
 
 @app.get("/api/builder/state")
 def builder_state(
-    namespace: str = "vllm-omni-validation",
-    epp_deployment: str = "endpoint-picker-epp",
-    epp_container: str = "epp",
-    configmap: Optional[str] = None,
-    config_key: Optional[str] = None,
+    namespace: bench.TrimmedStr = "vllm-omni-validation",
+    epp_deployment: bench.TrimmedStr = "endpoint-picker-epp",
+    epp_container: bench.TrimmedStr = "epp",
+    configmap: Optional[bench.TrimmedStr] = None,
+    config_key: Optional[bench.TrimmedStr] = None,
 ):
     """Live config for the builder: instances, profiles, picker, warnings. Read-only."""
     fetched = cluster.fetch_config(namespace, epp_deployment, epp_container, configmap, config_key)
@@ -251,11 +251,11 @@ def builder_revert(request: builder.RevertRequest):
 
 @app.get("/api/builder/live-yaml")
 def builder_live_yaml(
-    namespace: str = "vllm-omni-validation",
-    epp_deployment: str = "endpoint-picker-epp",
-    epp_container: str = "epp",
-    configmap: Optional[str] = None,
-    config_key: Optional[str] = None,
+    namespace: bench.TrimmedStr = "vllm-omni-validation",
+    epp_deployment: bench.TrimmedStr = "endpoint-picker-epp",
+    epp_container: bench.TrimmedStr = "epp",
+    configmap: Optional[bench.TrimmedStr] = None,
+    config_key: Optional[bench.TrimmedStr] = None,
 ):
     """Raw live plugin YAML (read-only), e.g. for syncing Helm values."""
     fetched = cluster.fetch_config(namespace, epp_deployment, epp_container, configmap, config_key)

@@ -10,9 +10,9 @@ than one load setting.
 
 import sys
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from paths import SCRIPTS_DIR
 
@@ -21,6 +21,9 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from request_headers import DEFAULT_PROFILE_HEADER, validate_headers
 
 ENDPOINTS = ("/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/audio/speech/batch", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank")
+
+
+TrimmedStr = Annotated[str, StringConstraints(strip_whitespace=True)]
 
 
 class LoadSetting(BaseModel):
@@ -34,12 +37,12 @@ class RunParams(BaseModel):
     """Benchmark parameters; mirrors the stream_metrics.py flags we expose."""
 
     endpoint: Literal["/v1/chat/completions", "/v1/completions", "/v1/audio/speech", "/v1/audio/speech/batch", "/v1/embeddings", "/v1/images/generations", "/v1/images/edits", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/rerank"] = "/v1/audio/speech"
-    model: str = Field(default="qwen3-tts", min_length=1)
-    url: str = Field(default="http://10.6.62.51:31670", min_length=1)
+    model: TrimmedStr = Field(default="qwen3-tts", min_length=1)
+    url: TrimmedStr = Field(default="http://10.6.62.51:31670", min_length=1)
     # Required: the caller picks profiles explicitly. "default" is a valid
     # choice (it sends no selection header), but it is never implied.
     profiles: list[str] = Field(min_length=1)
-    profile_header: str = DEFAULT_PROFILE_HEADER
+    profile_header: TrimmedStr = DEFAULT_PROFILE_HEADER
     runs: list[LoadSetting] = Field(default_factory=lambda: [LoadSetting()], min_length=1)
 
     prompt: Optional[str] = None
@@ -50,10 +53,10 @@ class RunParams(BaseModel):
     # Chat workloads use either text alone, an inline OCR image, or an inline WAV with tools.
     workload: Optional[Literal["chat", "ocr", "audio"]] = None
     modalities: str = "text,audio"  # plain chat-completions output only
-    voice: Optional[str] = None
-    audio_format: Optional[str] = None
-    image_size: Optional[str] = None  # image endpoints; None = server default
-    language: Optional[str] = None  # /v1/audio/transcriptions only; translations take none
+    voice: Optional[TrimmedStr] = None
+    audio_format: Optional[TrimmedStr] = None
+    image_size: Optional[TrimmedStr] = None  # image endpoints; None = server default
+    language: Optional[TrimmedStr] = None  # /v1/audio/transcriptions only; translations take none
     transcription_stream: bool = False
     # /v1/audio/speech delivery mode: True = streaming SSE (the tool's
     # default), False = complete audio response body.
@@ -68,23 +71,23 @@ class RunParams(BaseModel):
     # Uploaded-input metadata kept with the run for Compare confounders:
     # {name, bytes, sha256, format?, dimensions?/duration_seconds?}
     input_info: Optional[dict] = None
-    tokenizer: Optional[str] = None  # required for plain and OCR chat
+    tokenizer: Optional[TrimmedStr] = None  # required for plain and OCR chat
     api_key: Optional[str] = None
 
     session_length: int = Field(default=0, ge=0)  # 0 disables; >= 2 groups sessions
-    session_header: str = "x-session-token"
+    session_header: TrimmedStr = "x-session-token"
 
     epp_scores: bool = False
     no_backend_lookup: bool = False
     no_usage: bool = False
 
-    namespace: str = "vllm-omni-validation"
-    gateway_name: str = "inference-gateway"
-    gateway_container: str = "istio-proxy"
-    epp_deployment: str = "endpoint-picker-epp"
-    epp_container: str = "epp"
-    epp_configmap: Optional[str] = None
-    epp_config_key: Optional[str] = None
+    namespace: TrimmedStr = "vllm-omni-validation"
+    gateway_name: TrimmedStr = "inference-gateway"
+    gateway_container: TrimmedStr = "istio-proxy"
+    epp_deployment: TrimmedStr = "endpoint-picker-epp"
+    epp_container: TrimmedStr = "epp"
+    epp_configmap: Optional[TrimmedStr] = None
+    epp_config_key: Optional[TrimmedStr] = None
     gateway_wait: float = Field(default=10, ge=0)
     epp_wait: float = Field(default=5, ge=0)
     timeout: float = Field(default=600, gt=0)

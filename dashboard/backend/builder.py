@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 from ruamel.yaml import YAML
 
 import oc
+from bench import TrimmedStr
 from cluster import fetch_config
 from paths import DATA_DIR, SCRIPTS_DIR
 
@@ -236,17 +237,17 @@ class ScorerRefIn(BaseModel):
 
 class BuilderOperation(BaseModel):
     action: Literal["create", "edit", "delete"]
-    profile: str = Field(min_length=1, max_length=80)
+    profile: TrimmedStr = Field(min_length=1, max_length=80)
     scorers: list[ScorerRefIn] = Field(default_factory=list)
     picker: Optional[str] = None
 
 
 class BuilderRequest(BaseModel):
-    namespace: str = "vllm-omni-validation"
-    epp_deployment: str = "endpoint-picker-epp"
-    epp_container: str = "epp"
-    configmap: Optional[str] = None
-    config_key: Optional[str] = None
+    namespace: TrimmedStr = "vllm-omni-validation"
+    epp_deployment: TrimmedStr = "endpoint-picker-epp"
+    epp_container: TrimmedStr = "epp"
+    configmap: Optional[TrimmedStr] = None
+    config_key: Optional[TrimmedStr] = None
     expected_resource_version: Optional[str] = None
     operation: BuilderOperation
     rollout_timeout: int = Field(default=240, ge=30, le=900)
@@ -257,11 +258,11 @@ class RevertRequest(BaseModel):
 
 
 class SyncMapRequest(BaseModel):
-    namespace: str = "vllm-omni-validation"
-    epp_deployment: str = "endpoint-picker-epp"
-    epp_container: str = "epp"
-    configmap: Optional[str] = None
-    config_key: Optional[str] = None
+    namespace: TrimmedStr = "vllm-omni-validation"
+    epp_deployment: TrimmedStr = "endpoint-picker-epp"
+    epp_container: TrimmedStr = "epp"
+    configmap: Optional[TrimmedStr] = None
+    config_key: Optional[TrimmedStr] = None
 
 
 def validate_operation(state: dict, operation: BuilderOperation):

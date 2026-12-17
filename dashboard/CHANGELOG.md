@@ -10,6 +10,8 @@ when reporting issues, include it.
 
 ## Unreleased
 
+- Trim surrounding whitespace from gateway and cluster settings before lookups and benchmark runs.
+
 - Add audio-in chat with streamed tool-call validation and comparisons across matching inputs and tool definitions.
 
 - Store dashboard benchmark paths relative to the repository in run metadata and logs.

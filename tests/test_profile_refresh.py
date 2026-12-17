@@ -43,12 +43,16 @@ class ProfileRefreshTests(unittest.TestCase):
         self.request = builder.SyncMapRequest(namespace='test', epp_deployment='epp', epp_container='epp')
 
     def test_one_snapshot_produces_both_views_and_the_saved_map(self):
+        request = builder.SyncMapRequest(
+            namespace=" test ", epp_deployment=" endpoint-picker-epp ", epp_container=" epp ",
+            configmap=" epp-config ", config_key=" epp.yaml ",
+        )
         with tempfile.TemporaryDirectory() as directory:
             map_file = Path(directory) / 'profiles.json'
             with patch.object(app.cluster, 'fetch_config', return_value=snapshot()) as fetch, \
                  patch.object(builder, 'SCRIPT_MAP_LOCAL', map_file):
-                result = app.refresh_profiles(self.request)
-            fetch.assert_called_once()
+                result = app.refresh_profiles(request)
+            fetch.assert_called_once_with("test", "endpoint-picker-epp", "epp", "epp-config", "epp.yaml")
             saved = json.loads(map_file.read_text())
         self.assertEqual(result['profiles']['resource_version'], '42')
         self.assertEqual(result['builder']['resource_version'], '42')
@@ -91,6 +95,20 @@ class ProfileRefreshTests(unittest.TestCase):
         self.assertIsNone(result["profile_header"])
         self.assertEqual(result["default_profile"], "mixed")
         self.assertFalse(result["named_profiles_supported"])
+
+    def test_run_preview_trims_settings_and_preserves_prompt(self):
+        params = app.bench.RunParams(
+            profiles=["default"], url=" https://gateway.example ", namespace=" test ",
+            epp_deployment=" endpoint-picker-epp ", epp_container=" epp ",
+            session_header=" x-session-token ", session_length=2, prompt="  preserve this  ",
+        )
+        argv = app.manager.preview(params)["profiles"][0]["argv"]
+        for flag, value in (
+            ("--url", "https://gateway.example"), ("--namespace", "test"),
+            ("--epp-deployment", "endpoint-picker-epp"), ("--epp-container", "epp"),
+            ("--session-header", "x-session-token"), ("--prompt", "  preserve this  "),
+        ):
+            self.assertEqual(argv[argv.index(flag) + 1], value)
 
     def test_preview_uses_the_resolved_header_and_rejects_collisions(self):
         from bench import RunParams
